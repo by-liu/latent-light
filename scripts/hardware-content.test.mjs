@@ -15,7 +15,7 @@ const componentMap={SourceFigure:sourceFigureAsMarkdown.render,HardwareFigure:ha
 
 test('Hardware estimates preserve bit, byte, decimal, binary and energy units',()=>{
  const sensor=calculateBudget('sensor',defaultBudgetValues('sensor'));
- assert.equal(sensor.value,82944000);assert.equal(sensor.primary,'82.944 MB/s');assert.equal(sensor.secondary,'663.552 Mbit/s of payload');
+ assert.equal(sensor.value,82944000);assert.equal(sensor.primary,'82.944 MB/s');assert.equal(sensor.secondary,'663.552 Mbit/s · 2.765 MB/frame · 5.53 MB double buffer');
  const audioEquivalent=calculateBudget('sensor',{width:1,height:1,fps:16000,channels:1,bits:16});
  assert.equal(audioEquivalent.value,32000);
  const weights=calculateBudget('weights',defaultBudgetValues('weights'));

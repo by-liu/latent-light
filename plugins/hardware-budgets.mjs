@@ -41,8 +41,10 @@ export function calculateBudget(key, values) {
  }
  const v=Object.fromEntries(d.fields.map(f=>[f.key,Number(values[f.key])]));
  if(key==='sensor') {
-  const bytes=v.width*v.height*v.fps*v.channels*v.bits/8;
-  return {ok:true,value:bytes,unit:'B/s',primary:number.format(bytes/1e6)+' MB/s',secondary:number.format(bytes*8/1e6)+' Mbit/s of payload'};
+  const frameBytes=v.width*v.height*v.channels*v.bits/8;
+  const bytes=frameBytes*v.fps;
+  const formatBytes=b=>b>=1e6?number.format(b/1e6)+' MB':b>=1e3?number.format(b/1e3)+' kB':number.format(b)+' B';
+  return {ok:true,value:bytes,unit:'B/s',primary:number.format(bytes/1e6)+' MB/s',secondary:number.format(bytes*8/1e6)+' Mbit/s · '+formatBytes(frameBytes)+'/frame · '+formatBytes(frameBytes*2)+' double buffer'};
  }
  if(key==='weights') {
   const bytes=v.params*1e6*v.bits/8;
@@ -52,7 +54,7 @@ export function calculateBudget(key, values) {
  return {ok:true,value:hours,unit:'h',primary:number.format(hours)+' hours',secondary:'Ideal energy budget, not measured runtime'};
 }
 export const hardwareBudgetAsMarkdown={
- revision:'1',render({attrs,children}) {
+ revision:'2',render({attrs,children}) {
   const anchor=typeof attrs.id==='string'&&/^figure-\d+$/.test(attrs.id)?'<a id="'+attrs.id+'"></a>\n\n':'';
   return '\n\n'+anchor+'**Three hardware budgets**\n\n'+budgetDefinitions.map(d=>{
    const r=calculateBudget(d.key,defaultBudgetValues(d.key));

@@ -1,7 +1,7 @@
 ---
 title: Hardware 101 for AI Researchers and Engineers
 description: A foundation for building AI devices, from electricity and sensors to processors, memory, embedded software, power and practical measurement.
-lastUpdated: 2026-11-07
+lastUpdated: 2026-11-28
 ---
 
 import FocusCanvas from '../../../components/FocusCanvas.astro';
@@ -52,24 +52,22 @@ first prototype**, using the same foundations across different kinds of AI devic
 
 </details>
 
-This is a foundation for learning to build those systems. It assumes you can
-write software and understand what a model does, while introducing hardware
-from first principles. The goal is to read a block diagram, understand a
-datasheet, estimate the important budgets and begin a measured prototype.
-The examples span several device types because the foundations transfer.
+This tutorial assumes you can write software and understand what a model does,
+while introducing hardware from first principles. All worked numbers on this
+page are first-principles calculations rather than lab measurements of specific
+boards; we will revisit the small voice-and-vision assistant above as a running
+thread to see how each constraint shapes the design.
 
-Start with [electricity and signals](#electricity-and-digital-signals), then
-[processors](#understand-the-chip) and [memory](#memory-is-a-working-material).
-Continue through [interfaces](#connect-the-parts), [embedded software](#software-owns-time)
-and [power](#power-heat-and-the-physical-device). The [budget lab](#three-budgets-you-can-change),
-[prototype workflow](#read-the-contract-then-build) and [2026 platform map](#a-small-platform-map-for-2026)
-turn the concepts into practical questions.
+- **New to hardware:** follow the page in order from [the whole device](#see-the-whole-device) through [electricity](#electricity-and-digital-signals), [sensors and signals](#from-physical-signals-to-model-inputs), [chips](#understand-the-chip) and [memory](#memory-is-a-working-material).
+- **Sizing a model or board:** jump to [memory](#memory-is-a-working-material), [embedded timing](#software-owns-time), [power and heat](#power-heat-and-the-physical-device) and the [interactive budget lab](#three-budgets-you-can-change).
+- **Ready to build:** start with [interfaces](#connect-the-parts), the [datasheet and bring-up workflow](#read-the-contract-then-build) and the [2026 platform map](#a-small-platform-map-for-2026).
 
 ## See the whole device
 
-A good first drawing has two paths: **what happens to the information**, and
-**where the energy goes**. Add the clocks, software and feedback that coordinate
-them. [Figure 2](#figure-2) gives us this view before we zoom into individual parts.
+Before zooming into individual parts, sketch the device with two questions in
+mind: **where does the information flow**, and **where does the energy go**?
+Add the clocks, software and feedback that coordinate both, and you have the
+whole system in one picture ([Figure 2](#figure-2)).
 
 <FocusCanvas size="diagram" label="Hardware foundations: information, energy, control and five scales">
 <HardwareFigure id="figure-2" kind="system">
@@ -77,45 +75,58 @@ them. [Figure 2](#figure-2) gives us this view before we zoom into individual pa
 </HardwareFigure>
 </FocusCanvas>
 
-The scale matters. A **component** is a part used in a larger design. An
-**integrated circuit**, or chip, implements circuits on semiconductor material;
-its package provides physical connections. A **printed circuit board**, or PCB,
-connects chips and other parts through copper traces, planes and connectors.
-A **module** packages a reusable subsystem, often including a processor and
-memory. A development board adds conveniences for experimentation.
+Hardware also has a vocabulary of scale. Knowing which layer a specification
+describes prevents a lot of early confusion:
 
-A finished device adds an enclosure, an energy source, physical interaction
-and a way to recover and update it. A connected system adds networks and
-services. A capability demonstrated on a desk still needs those layers before
-it becomes a dependable object people can use.
+- **Component:** a single part used in a larger design, such as a resistor,
+  sensor or voltage regulator.
+- **Integrated circuit (chip):** circuits built on semiconductor material inside
+  a physical package that exposes pins or pads.
+- **Printed circuit board (PCB):** the board that connects chips and components
+  through copper traces, power planes and connectors.
+- **Module and development board:** a module packages a reusable subsystem (often
+  a processor plus memory), while a development board adds convenient ports,
+  buttons and power circuitry for desk experimentation.
+- **Device and connected system:** a finished product adds an enclosure, battery
+  or power supply, physical interaction, recovery and updates, plus any cloud or
+  network services it relies on.
 
-Keep this distinction when comparing names. Cortex-M33 is a CPU core design;
-RP2350 is a microcontroller chip; Pico 2 is a board built around that chip.
-The board includes flash and connections beyond the CPU itself.[^pico]
+A demo working on your desk still needs those outer layers before it becomes a
+dependable object people can use. Keep the layers distinct when reading names:
+Cortex-M33 is a CPU core design, RP2350 is a microcontroller chip, and Pico 2 is
+a board built around that chip with added flash and connectors.[^pico]
 
 ## Electricity and digital signals
 
+Every bit your model processes starts as a physical voltage on a wire. You do
+not need to become an analog circuit designer to build AI devices, but a few
+electrical fundamentals will save you from fried boards and mysterious bugs.
+
 ### Voltage, current, resistance and power
 
-**Voltage**, measured in volts (V), is an electrical potential difference between
-two points. **Current**, measured in amperes (A), is the rate of charge flow.
-A circuit needs a return path. A board's ground is its chosen reference and
-return network; it is not necessarily a connection to the earth.
+Think of **voltage**, measured in volts (V), as electrical pressure pushing
+charge between two points, and **current**, measured in amperes (A), as the rate
+of charge flow. Unlike a function call in software, an electrical signal cannot
+travel one way: current always needs a return path back to its source. On a
+circuit board, **ground** is that shared 0 V reference and return network (not
+necessarily a literal wire into the earth). If two boards do not share a ground,
+they cannot agree on what a high or low voltage even means.
 
-A resistor limits current according to its resistance, measured in ohms (Ω).
-For an ideal resistor, Ohm's law relates the voltage across it to the current
-through it. Electrical power is the rate of energy transfer, measured in
-watts (W). For a steady DC load:[^electric-power]
+A **resistor** limits current according to its resistance, measured in ohms (Ω).
+For an ideal resistor, Ohm's law relates voltage to current, and electrical
+power (in watts, W) is the rate of energy transfer. For a steady DC load:[^electric-power]
 
 <MathExpression display number="1" tex="V=IR, \qquad P=VI" />
 
-Here *V* is voltage, *I* is current, *R* is resistance and *P* is power. If we
-place **3.3 V across an ideal 10 kΩ resistor**, the current is
-3.3 / 10,000 = **0.33 mA** and the resistor dissipates
-3.3 × 0.00033 = **1.089 mW**. This is a calculation for a resistor;
-a processor or radio changes its current as it works.
+In [Equation (1)](#equation-1), <MathExpression tex="V" /> is voltage,
+<MathExpression tex="I" /> is current, <MathExpression tex="R" /> is resistance
+and <MathExpression tex="P" /> is power. Place **3.3 V across an ideal 10 kΩ
+resistor**, and 3.3 / 10,000 = **0.33 mA** flows around the loop while the
+resistor turns 3.3 × 0.00033 = **1.089 mW** into heat. Unlike a fixed resistor,
+a processor or radio changes its current draw from microsecond to microsecond as
+its workload shifts.
 
-[Figure 3](#figure-3) draws this example as a complete circuit.
+[Figure 3](#figure-3) draws this example as a complete loop.
 
 <FocusCanvas size="figure" label="Voltage, current and power in an ideal resistor circuit">
 <HardwareFigure id="figure-3" kind="circuit">
@@ -123,62 +134,72 @@ a processor or radio changes its current as it works.
 </HardwareFigure>
 </FocusCanvas>
 
-Watch the prefixes: **milli** is one thousandth, **micro** one millionth,
-**kilo** one thousand and **mega** one million. Lowercase *b* means bits;
-uppercase *B* means bytes. A byte contains eight bits.
+Two quick unit habits prevent costly mistakes: **milli** is one thousandth,
+**micro** one millionth, **kilo** one thousand and **mega** one million;
+lowercase *b* means bits, uppercase *B* means bytes (eight bits).
 
-A **power rail** is a supply distributed to a set of loads. A regulator converts
-or controls the incoming supply to provide a required rail. A board can use
-several rail voltages. The voltage printed beside a board's power connector
-does not establish the allowed voltage on its signal pins.
+A board rarely runs on a single voltage. A **power rail** distributes one supply
+voltage to a group of loads, and a **regulator** converts incoming power (say,
+5 V from USB or 3.7 V from a battery) down to the rails each chip expects. Never
+assume the voltage printed beside a board's power connector is safe on its
+signal pins.
 
-A **capacitor** stores energy in an electric field and resists sudden changes
-in its voltage. Local decoupling capacitors help supply changing current near
-a chip. Their values, placement and connection paths matter; a long wire to
-a distant supply does not replace the manufacturer's decoupling design.[^capacitors][^board]
+Near almost every chip you will also see tiny **decoupling capacitors**. A
+capacitor stores energy in an electric field and resists sudden changes in
+voltage. Placed right beside a chip's power pins, it acts like a local reservoir
+that supplies sudden current spikes before the longer path back to the power
+supply can react. Its value and placement matter: a long wire to a distant
+supply cannot replace local decoupling.[^capacitors][^board]
 
 ### A bit is an agreement about a physical signal
 
-Digital hardware interprets voltage ranges as logic 0 and logic 1. Between
-the guaranteed low and high input ranges lies a region where neither value
-is guaranteed. Output drive levels and input thresholds must leave a noise
-margin. “Digital” simplifies interpretation; the wires still have resistance,
-capacitance, noise and finite transition times.[^digital]
+Digital hardware turns messy analog voltages into logic 0 and logic 1 by
+agreeing on thresholds. Between the guaranteed low and high input ranges sits a
+no-man's-land where neither value is guaranteed, so output drive levels and
+input thresholds must leave a noise margin. Calling a wire "digital" simplifies
+how we reason about it, but the copper still has resistance, capacitance, noise
+and finite transition times.[^digital]
 
-A **transistor** can control current and serve as a switch. Logic gates combine
-such switches to perform Boolean operations. Storage elements retain bits;
-a clock coordinates changes in many synchronous circuits. Clock frequency
-counts cycles per second, not completed model operations. Work per cycle,
-parallelism, memory stalls and the instruction sequence all affect the result.
+Inside a chip, **transistors** act as microscopic switches, logic gates combine
+those switches into Boolean operations, storage elements hold bits, and a
+**clock** keeps synchronous circuits stepping together. Just as a GPU's clock
+rate alone does not tell you its tokens per second, a CPU's megahertz tells you
+how fast the metronome ticks, not how much work finishes on each beat. Work per
+cycle, parallelism, memory stalls and the instruction sequence all shape real
+speed.
 
-A general purpose input/output pin, or **GPIO**, can observe a logic state or
-drive a limited load. A motor, speaker or substantial light source usually
-needs a suitable driver or amplifier. Read the pin's voltage, current and
-operating-mode limits rather than treating it as a power supply.
+A **general-purpose input/output** pin, or **GPIO**, can read a logic level or
+drive a tiny load such as an indicator LED. It is not a power supply: motors,
+speakers and bright lights need a dedicated driver or amplifier so they do not
+overload the pin.
 
-The datasheet separates **recommended operating conditions** from **absolute
-maximum ratings**. The latter are stress boundaries, not a promise of correct
-operation. ST explicitly makes this distinction in its MCU datasheet.[^ratings]
-When joining two boards, check signal thresholds, pin tolerance, return paths
-and power states as well as connector fit.
+When reading any datasheet, pay close attention to the line between
+**recommended operating conditions** and **absolute maximum ratings**. Absolute
+maximums are stress limits, not a promise that the chip will work normally
+there, a distinction ST states explicitly in its MCU datasheet.[^ratings]
+Connecting a 5 V sensor directly to a 3.3 V input pin can quietly damage the
+chip, even when the physical connector fits.
 
 ## From physical signals to model inputs
 
-A sensor converts a physical quantity into an electrical representation.
-A microphone senses pressure changes; an image sensor converts light; an
-inertial sensor measures acceleration or angular motion. A useful model needs
-a representation that preserves the information relevant to its task.
+Now that a bit lives as a voltage on a wire, how does the physical world turn
+into bits in the first place? That is the job of a **sensor**: a microphone
+turns air pressure into voltage, an image sensor turns light into charge, and an
+inertial sensor measures acceleration or rotation. A model can only be as good
+as the signal that reaches it.
 
-An analog signal can vary continuously. An **analog-to-digital converter**
-(ADC) samples it at selected times and quantizes its amplitude into discrete
-codes. Amplification and filtering often precede conversion. A sensor with a
-digital interface may contain those stages inside its package.[^sampling]
+Physical quantities vary continuously. An **analog-to-digital converter** (ADC)
+captures snapshots at regular intervals (sampling) and maps each amplitude to a
+discrete integer code (quantization). Amplification and filtering usually come
+first, though many modern digital sensors hide those analog stages inside their
+own package.[^sampling]
 
 ### Sampling rate and bit depth answer different questions
 
 The sampling rate determines **when we observe** the signal. Bit depth determines
-**how many amplitude codes we can represent**. For an ideal *n*-bit ADC spanning
-a voltage range <MathExpression tex="V_{\mathrm{range}}" />, one nominal code step is:[^quantization]
+**how many amplitude codes we can represent**. For an ideal <MathExpression tex="n" />-bit
+ADC spanning a voltage range <MathExpression tex="V_{\mathrm{range}}" />, one
+nominal code step is given by [Equation (2)](#equation-2):[^quantization]
 
 <MathExpression display number="2" tex="q=\frac{V_{\mathrm{range}}}{2^n}" />
 
@@ -186,7 +207,7 @@ An ideal 12-bit ADC spanning 3.3 V has 4,096 codes and a nominal step of about
 **0.806 mV**. This does not give the complete system that accuracy. Reference
 error, noise, offset, gain, nonlinearity and temperature still matter.[^adc-errors]
 
-For ordinary baseband sampling, the signal must be band limited below half
+For ordinary baseband sampling, the signal must be band-limited below half
 the sampling rate to permit unambiguous ideal reconstruction. A practical
 anti-alias filter needs room to attenuate unwanted higher frequencies.
 Sampling faster helps only when the rest of the signal path preserves what
@@ -205,44 +226,53 @@ A stream is more than an array. Record the sample rate, physical units,
 calibration, timestamp meaning and missing-data policy. For several sensors,
 distinguish the time of exposure or sampling from the time software received
 the buffer. Otherwise two individually valid streams can describe different
-moments. These are proposed design habits, especially useful when debugging
-multimodal systems.
+moments, which is a common source of silent bugs in multimodal systems.
 
-Before choosing a model, estimate the raw traffic. For tightly packed,
-uncompressed image payload:
+Before choosing a model for our small assistant, estimate the raw sensor traffic.
+For a tightly packed, uncompressed image stream, [Equation (3)](#equation-3) gives
+the payload rate:
 
 <MathExpression display number="3" tex="R_{\mathrm{bytes/s}}=\frac{W H f c b}{8}" />
 
-*W* and *H* are pixels per frame, *f* is frames/s, *c* is channels per pixel,
-and *b* is bits per channel. **1280 × 720 × 30 × 3 × 8 / 8 = 82,944,000 bytes/s**,
-or **82.944 MB/s**, for RGB at eight bits per channel. Transport overhead,
-blanking and padding are excluded; a camera's packed RAW output can have a
-different format. A double buffer alone holds two frames, here **5.5296 MB**.
+Here <MathExpression tex="W" /> and <MathExpression tex="H" /> are pixels per
+frame, <MathExpression tex="f" /> is frames/s, <MathExpression tex="c" /> is
+channels per pixel, and <MathExpression tex="b" /> is bits per channel.
+**1280 × 720 × 30 × 3 × 8 / 8 = 82,944,000 bytes/s**, or **82.944 MB/s**, for
+RGB at eight bits per channel, excluding transport overhead, blanking and
+padding (a camera's packed RAW output can have a different format). A double
+buffer alone holds two frames, here **5.5296 MB**.
 
-For comparison, mono audio at **16,000 samples/s × 16 bits/sample / 8** carries
-**32 kB/s** before framing. A small output classification can therefore depend
-on a much larger continuous input. Deciding where to crop, filter, compress
-or discard data is a hardware and software design decision.
+Compare that with the assistant's microphone: mono audio at
+**16,000 samples/s × 16 bits/sample / 8** carries **32 kB/s** before framing,
+roughly 2,500 times less traffic than 720p RGB video. That single gap explains
+why many devices keep audio listening always on while waking the camera only
+when needed. Deciding where to crop, filter, compress or discard data is a
+hardware and software design decision.
 
 ## Understand the chip
 
+Once sensors produce a stream of numbers, something has to process them.
+Hardware marketing loves big umbrella labels, so it helps to separate the
+individual execution engines from the complete chip and board around them.
+
 ### Separate execution engines from complete chips
 
-A **CPU** executes a flexible instruction stream: arithmetic, branches, loads,
-stores and control. A core is one execution engine within a processor design;
-a multicore chip has several. The **instruction set architecture**, or ISA,
-is the contract software targets, such as Arm or RISC-V. It does not by itself
-specify a chip's clock speed, memory or peripherals.
-
-A **microcontroller**, or MCU, integrates CPU cores with memory and peripherals
-for controlling embedded work. A **system on a chip**, or SoC, combines several
-functions on a chip. These terms overlap: an MCU is an integrated system, and
-a larger application SoC may combine application CPUs, a control core,
-accelerators, memory controllers and interfaces. NXP's i.MX 93 is a concrete
-example of these roles coexisting.[^imx93]
+- **CPU and ISA:** a CPU runs flexible, general-purpose instructions (branches,
+  control logic, memory loads and arithmetic), and a multicore chip packs
+  several of these engines together. The **instruction set architecture** (ISA),
+  such as Arm or RISC-V, is the contract software compiles to; it does not tell
+  you a chip's clock speed, memory size or peripherals.
+- **Microcontroller (MCU):** a compact chip that bundles CPU cores, on-chip
+  memory and peripheral controllers to run dedicated embedded tasks.
+- **System on a chip (SoC):** a larger integrated chip that combines multiple
+  roles on one piece of silicon. The line between MCU and SoC is blurry: an MCU
+  is already a small integrated system, while an application SoC like NXP's
+  i.MX 93 combines Linux-capable CPUs, a real-time control core, a microNPU,
+  memory controllers and camera/audio interfaces side by side.[^imx93]
 
 [Figure 5](#figure-5) separates the board boundary from the chip boundary and
-its execution engines. Use it to locate the part a specification describes.
+its execution engines so you can tell which layer a specification actually
+describes.
 
 <FocusCanvas size="diagram" label="A conceptual board and the execution engines inside its system on a chip">
 <HardwareFigure id="figure-5" kind="chip">
@@ -287,13 +317,16 @@ latency, unsupported operators, memory traffic or a hot enclosure by itself.
 
 ## Memory is a working material
 
-A model needs storage for its file and memory for the work it performs.
-ONNX Runtime's mobile guidance distinguishes fitting on disk from being
-loadable into device memory.[^ort-mobile] Treat these as separate budgets.
+Compute gets the headlines, but memory usually decides whether an AI device
+actually works. A model needs storage for its file and separate working memory
+for execution, a distinction ONNX Runtime's mobile guidance emphasizes when
+separating disk size from loadable RAM.[^ort-mobile]
 
-[Figure 6](#figure-6) follows data from persistence to execution. The exact
-hierarchy varies. A small MCU may primarily use on-chip SRAM and flash;
-an application processor may add external DRAM and several cache levels.
+If you come from software, a useful rough map is: **Flash** plays the role of
+your SSD, **DRAM** (or **PSRAM**) plays the role of main RAM, and on-chip
+**SRAM** plays the role of your L1/L2 cache, except on a tiny microcontroller
+there is no DRAM at all. [Figure 6](#figure-6) traces data from persistence to
+execution.
 
 <FocusCanvas size="diagram" label="Persistent storage, working RAM and memory close to execution engines">
 <HardwareFigure id="figure-6" kind="memory">
@@ -301,21 +334,29 @@ an application processor may add external DRAM and several cache levels.
 </HardwareFigure>
 </FocusCanvas>
 
-**SRAM** is commonly used for on-chip working memory and caches. **DRAM**
-provides denser working memory; **LPDDR** is a family of low-power DRAM
-interfaces. **PSRAM**, or pseudo-static RAM, supplies external working memory
-in embedded designs such as ESP32-S3 systems, with access restrictions that
-depend on the platform.[^psram] **Flash** retains content without power. These
-names describe different technologies and roles; “8 MB of flash” and “8 MB of
-RAM” do not give the same working space.
+Each memory type makes a different tradeoff:
+
+- **SRAM:** fast, low-latency on-chip working memory and caches, but expensive
+  per megabyte.
+- **DRAM / LPDDR:** much denser external working memory; LPDDR is the low-power
+  family common in phones, single-board computers and edge SoCs.
+- **PSRAM (pseudo-static RAM):** external working memory used on embedded boards
+  such as ESP32-S3 systems, with platform-dependent speed and access
+  restrictions.[^psram]
+- **Flash:** nonvolatile storage that keeps firmware and model files after power
+  is removed.
+
+Never equate storage with RAM: “8 MB of flash” and “8 MB of RAM” give you
+completely different budgets.
 
 ### Weight payload is a starting point
 
-For *N* parameters stored at one ideal packed bit width *b*:
+For <MathExpression tex="N" /> parameters stored at one ideal packed bit width
+<MathExpression tex="b" />, [Equation (4)](#equation-4) gives the raw weight payload:
 
 <MathExpression display number="4" tex="M_{\mathrm{weights}}=\frac{Nb}{8}\;\mathrm{bytes}" />
 
-**One billion parameters × four bits / eight = 500,000,000 bytes**,
+For a 1-billion-parameter model on our assistant, **one billion parameters × four bits / eight = 500,000,000 bytes**,
 or **0.5 GB ≈ 0.466 GiB**. Quantization metadata, padding and tensors at other
 precisions increase the file or resident payload. Running the model also needs
 activations, temporary workspace, input/output buffers, software allocations
@@ -335,21 +376,22 @@ Latency asks **how long a particular access or completed operation takes**.
 A large memory pool can still feed an engine too slowly.
 
 The Roofline model relates arithmetic to traffic through a specified memory
-level.[^roofline] An optimistic time bound for a kernel is:
+level.[^roofline] [Equation (5)](#equation-5) gives an optimistic time bound for a kernel:
 
 <MathExpression display number="5" tex="t_{\mathrm{kernel}}\geq\max\!\left(\frac{F}{C},\frac{D}{B}\right)" />
 
-*F* is the required operation count, *C* an applicable compute ceiling in
-operations/s, *D* the bytes crossing the chosen memory boundary, and *B* its
-bandwidth ceiling in bytes/s. This bound permits perfect overlap; it does
-not predict actual time or include the whole application.
+Here <MathExpression tex="F" /> is the required operation count,
+<MathExpression tex="C" /> an applicable compute ceiling in operations/s,
+<MathExpression tex="D" /> the bytes crossing the chosen memory boundary, and
+<MathExpression tex="B" /> its bandwidth ceiling in bytes/s. This bound assumes
+perfect overlap between compute and memory traffic; it does not include the
+rest of the application.
 
-Suppose a hypothetical kernel needs **1 billion operations** and moves
-**200 MB from DRAM**. At assumed ceilings of **1 TOPS** and **10 GB/s**, the
-two terms are **1 ms** and **20 ms**. The optimistic bound is 20 ms.
-More arithmetic capacity alone cannot remove that traffic limit. Reusing
-values in local memory can reduce the bytes that cross the boundary.
-These numbers are illustrative, not specifications or measured results.
+Suppose a kernel needs **1 billion operations** and moves **200 MB from DRAM**.
+At assumed ceilings of **1 TOPS** and **10 GB/s**, the two terms are **1 ms**
+and **20 ms**. The optimistic bound is 20 ms. More arithmetic capacity alone
+cannot remove that traffic limit; reusing values in local SRAM or cache reduces
+the bytes crossing DRAM.
 
 Shared or **unified memory** can avoid some copies, but it does not remove
 bandwidth contention or ordering requirements. MLX on Apple silicon lets CPU
@@ -360,65 +402,99 @@ RAM by every engine.[^mlx][^cuda-memory]
 
 ## Connect the parts
 
-An interface has several contracts: electrical levels, signaling and timing,
-message format, software support and often a connector. Agreeing on one does
-not establish the others. A physical connector can expose several possible
-functions, and a pin may need configuration before it serves one of them.
+A chip cannot sense or act in isolation. Every physical link between parts is a
+stack of contracts: electrical voltage levels, signaling and timing, message
+format, software drivers and the physical connector. Matching one layer does not
+guarantee the others, and most pins on a modern chip can be multiplexed into
+several different roles in software before they work.
 
-| Connection | A useful first picture | Check before connecting |
-| --- | --- | --- |
-| GPIO / PWM | Individual logic signals; pulse-width modulation controls pulse duty | Voltage, current, frequency and the required output driver |
-| I²C | Shared clock and addressed data bus, often for sensor configuration | Addresses, pull-ups, bus capacitance, voltage and supported speed |
-| SPI | Clocked transfers with chip selection, often for sensors, displays and flash | Clock polarity/phase, bit order, chip select and wiring limits |
-| UART | Asynchronous serial data, often for logs or a peripheral | Baud, framing and electrical standard; UART pins are not automatically RS-232 |
-| I²S / PDM | Common digital audio paths | Format, clocks, channel layout and microphone/codec support |
-| MIPI CSI-2 / USB | Common camera transport paths | Sensor driver, pixel format, lanes or link speed, buffers and timing |
-| PCIe / Ethernet / Wi-Fi / Bluetooth | Expansion or communication beyond a simple peripheral bus | Protocol roles, software, effective throughput, latency, power and recovery |
+| Connection | Typical speed (order of magnitude) | A useful first picture | Check before connecting |
+| --- | --- | --- | --- |
+| GPIO / PWM | Hz to tens of MHz | Individual logic signals; pulse-width modulation controls pulse duty | Voltage, current, frequency and the required output driver |
+| I²C | 100 kbit/s to 3.4 Mbit/s | Shared clock and addressed data bus, often for sensor configuration | Addresses, pull-ups, bus capacitance, voltage and supported speed |
+| SPI | 1 to 50+ Mbit/s | Clocked transfers with chip selection, often for sensors, displays and flash | Clock polarity/phase, bit order, chip select and wiring limits |
+| UART | ~9.6 kbit/s to a few Mbit/s | Asynchronous serial data, often for logs or a peripheral | Baud, framing and electrical standard; UART pins are not automatically RS-232 |
+| I²S / PDM | Hundreds of kbit/s to tens of Mbit/s | Common digital audio paths | Format, clocks, channel layout and microphone/codec support |
+| MIPI CSI-2 / USB | Hundreds of Mbit/s to multi-Gbit/s | Common camera transport paths | Sensor driver, pixel format, lanes or link speed, buffers and timing |
+| PCIe / Ethernet / Wi-Fi / Bluetooth | ~1 Mbit/s (BLE) to multi-Gbit/s | Expansion or communication beyond a simple peripheral bus | Protocol roles, software, effective throughput, latency, power and recovery |
 
-This is a functional guide, not a wiring specification. Standard/Fast-mode I²C uses
+Notice how these speeds match the earlier sensor math: I²C can configure a
+camera's registers or read an inertial sensor, I²S handles our assistant's
+32 kB/s audio stream, and MIPI CSI-2 or high-speed USB is required to carry
+82.944 MB/s of uncompressed 720p video. Standard/Fast-mode I²C uses
 open-drain signaling and pull-ups; its electrical timing depends on the bus.
 SPI uses a clock and device selection; UART configuration includes baud rate
 and framing.[^i2c][^spi][^uart] NXP's i.MX 93 illustrates the separate camera,
 audio, serial and network interfaces an application processor can expose.[^imx93]
 
-**USB Type-C** names a connector system. The data protocol and USB Power
-Delivery support are separate capabilities. A matching plug does not prove
-a link's data rate or available power.[^usb] Check the board, cable, peripheral
-and power source together.
+**USB Type-C** only defines the shape of the plug, not how fast it moves data or
+how much power it can deliver.[^usb] Two identical-looking cables can behave
+completely differently: one may only charge at USB 2.0 speeds while another
+carries high-speed camera video and high-wattage USB Power Delivery. Always
+verify the board, cable, peripheral and power source together.
 
-For a first sensor connection, establish one modest transaction before adding
-AI: read a documented identity or status register, interpret one sample with
-known units, then sustain the target rate. A logic analyzer helps inspect
+### Driving physical outputs
+
+To close the loop from model decision to physical action, an output stage
+translates low-power digital signals into light, sound or motion:
+
+- **LEDs and motors:** a GPIO or PWM signal typically drives a MOSFET switch or
+  an H-bridge driver rather than powering the load directly. Inductive loads
+  such as motors also need flyback protection and local decoupling so switching
+  transients do not disturb or reset the logic rail.
+- **Speakers:** digital audio over I²S or PDM feeds a DAC and an amplifier
+  (commonly Class D in battery devices) sized for the speaker's impedance and
+  peak current.
+- **Displays:** small status screens often run over SPI, while higher-resolution
+  panels use parallel interfaces or MIPI DSI and require framebuffer RAM.
+
+For a first sensor or actuator connection, establish one modest transaction before
+adding AI: read a documented identity or status register, interpret one sample
+with known units, then sustain the target rate. A logic analyzer helps inspect
 transactions; an oscilloscope reveals the underlying voltage and timing.
 A packet decoder cannot tell you everything about a poor electrical waveform.
 
 ## Software owns time
 
+Once sensors are wired and data can reach memory, software has to keep every
+piece running on schedule. On a server, a 50 ms garbage-collection pause is
+barely noticeable; on an embedded device, it can drop camera frames or stall a
+motor controller.
+
 ### Firmware, drivers and operating systems
 
-**Firmware** is the software that starts and operates the embedded system.
-At boot, hardware and startup code establish memory, clocks and peripheral
-state before the application can use them. A **driver** implements the contract
-between software and a hardware block. A board support package, or BSP,
-collects platform-specific support.
+**Firmware** is the software that boots and runs the embedded system, bringing
+up memory, clocks and peripherals before your application logic starts. A
+**driver** translates between your code and a hardware peripheral's registers,
+and a board support package (BSP) bundles the platform-specific pieces together.
 
-A **bare-metal** program can run a loop and interrupt handlers without a task
-scheduler. An **RTOS** adds tasks, priorities and synchronization. A Linux system
-adds a richer process, memory and driver environment. These are choices about
-resources and software requirements; they do not map perfectly onto chip labels.
-The i.MX 93, for example, lists both Linux and FreeRTOS support.[^imx93]
+Depending on your device's resources and complexity, you will generally land in
+one of three software environments (which do not map rigidly to chip labels; the
+i.MX 93, for instance, supports both Linux and FreeRTOS[^imx93]):
 
-An **interrupt** asks the CPU to respond to an event. **Direct memory access**
-(DMA) lets a hardware controller transfer data without the CPU copying every
-item. Software still configures the operation, manages buffer ownership and
-handles completion. On a cached platform, CPU and DMA views can require
-explicit coherency handling; ST documents this issue with concrete examples.[^cache-dma]
+- **Bare-metal:** a main loop plus interrupt handlers with no operating system,
+  giving tight, predictable control on small MCUs.
+- **RTOS (Real-Time Operating System):** adds tasks, priorities and
+  synchronization primitives while staying lightweight.
+- **Linux:** gives you familiar processes, virtual memory, networking and rich
+  camera/ML drivers, at the cost of more RAM, flash and boot time.
 
-For continuous audio, two buffers can alternate: acquisition fills one while
-software processes the other. The producer must not overwrite a buffer still
-in use. Decide what happens when processing falls behind: drop old data,
-reduce work, flag a missed deadline or stop. An unbounded queue can turn a
-fast individual inference into a stale response.
+Two hardware mechanisms let firmware stay responsive without wasting CPU cycles.
+An **interrupt** is a hardware-triggered callback that pauses whatever the CPU
+is doing so it can react immediately to an event (like a button press or a
+finished sample). **Direct memory access (DMA)** is a background copy engine
+that moves bytes between a peripheral and RAM on its own, so the CPU does not
+have to sit in a loop copying pixels or audio samples. Software still owns
+buffer handoff and cache coherency: on cached MCUs, the CPU and DMA can see
+stale data if you do not clean or invalidate cache lines, an issue ST documents
+with concrete examples.[^cache-dma]
+
+For continuous audio or video, firmware commonly alternates between two buffers:
+DMA fills one while your code processes the other. The producer must never
+overwrite a buffer still in use, and you should decide upfront what happens when
+processing falls behind (drop old frames, lower resolution, flag a missed
+deadline or stop). Letting an unbounded queue grow turns a fast model into a
+visibly lagging device.
 
 ### A deadline is a system property
 
@@ -458,7 +534,10 @@ The runtime and compiler determine which engines execute which parts.
 
 ONNX Runtime asks execution providers which subgraphs they can handle and
 can fall back to a lower-priority provider for other nodes.[^ort] This makes
-“the device has an NPU” an incomplete compatibility answer. Check operations,
+“the device has an NPU” an incomplete compatibility answer. Two surprises catch
+AI engineers often: an unsupported operator can split a graph and force extra
+CPU copies, and CPU-side preprocessing (color conversion, resizing and
+normalization) can take longer than NPU inference itself. Check operations,
 shapes, numerical formats and the actual runtime version; inspect partitioning
 and transfers, then measure the complete result. See
 [runtimes, compilers and kernels](/edge-ai/runtimes-compilers/) for the deeper path.
@@ -474,19 +553,26 @@ energy requires voltage. A nominal **2 Ah at 3.7 V** corresponds to about
 on the same side of the power-conversion path.
 
 A device moves among states: asleep, sensing, computing, transmitting and
-interacting. If *dᵢ* is the fraction of time in each mutually exclusive state
-and *Pᵢ* is that state's total power at the same measurement boundary:
+interacting. If <MathExpression tex="d_i" /> is the fraction of time in each
+mutually exclusive state and <MathExpression tex="P_i" /> is that state's total
+power at the same measurement boundary, [Equation (6)](#equation-6) gives the
+average power:
 
 <MathExpression display number="6" tex="P_{\mathrm{avg}}=\sum_i d_iP_i,\qquad\sum_i d_i=1" />
 
-A hypothetical system at **1 W for 10% of the time** and **0.01 W for 90%**
-averages **0.109 W**, excluding any transition costs not already included.
-Concurrent radio, sensor and compute activity needs a combined state or a
-separate accounting model; don't double count overlapping durations.
+A system drawing **1 W for 10% of the time** and **0.01 W for 90%** averages
+**0.109 W**, excluding any transition costs not already included. In our small
+assistant, that math is why a tiny always-on wake-word detector often stays in
+a low-power state and wakes the main camera and larger model only on demand.
+Reaching that 0.01 W sleep floor is not automatic: firmware must actively gate
+clocks, suspend unused peripherals and manage radio duty cycles. Concurrent
+radio, sensor and compute activity needs a combined state or a separate
+accounting model; do not double count overlapping durations.
 
-For nominal battery energy *E* in Wh, assumed conversion efficiency
-<MathExpression tex="\eta" />, and average regulated-load power
-<MathExpression tex="P_{\mathrm{load}}" /> in W:
+For nominal battery energy <MathExpression tex="E" /> in Wh, assumed conversion
+efficiency <MathExpression tex="\eta" />, and average regulated-load power
+<MathExpression tex="P_{\mathrm{load}}" /> in W, [Equation (7)](#equation-7)
+estimates the ideal runtime:
 
 <MathExpression display number="7" tex="t_{\mathrm{ideal}}\approx\frac{\eta E}{P_{\mathrm{load}}}\;\mathrm{hours}" />
 
@@ -504,31 +590,33 @@ peak load arrives.
 
 ### Heat changes what the device can sustain
 
-Electrical energy consumed by computation largely becomes heat. Heat must
-travel through the package, board, spreaders, enclosure and surrounding air.
-An open development board with a fan does not establish performance inside
-a small sealed product.
+Almost every watt your device consumes turns into heat. That heat has to escape
+through the chip package, PCB, heat spreaders, enclosure and surrounding air.
+A demo that runs smoothly at full speed on an open desk with a fan can quietly
+throttle to a fraction of its frame rate minutes after you seal it inside a
+plastic case.
 
 Junction temperature, board temperature, enclosure surface temperature and
-ambient temperature are different quantities. TI explains why a datasheet's
-junction-to-ambient thermal metric depends on the test board and environment;
-it is not a universal package constant.[^thermal] NVIDIA documents thermal
-sensing, fan control and clock throttling on Jetson Thor.[^jetson-power]
-Measure the workload after the system reaches a representative sustained
-condition, along with its power, temperature and quality.
+ambient air temperature are all different numbers. TI explains why a datasheet's
+junction-to-ambient thermal metric depends heavily on the test board and
+airflow rather than being a universal package constant.[^thermal] NVIDIA
+likewise documents thermal sensing, fan control and clock throttling on Jetson
+Thor.[^jetson-power] Never trust a cold-start benchmark: let the device run
+until temperatures stabilize, then measure power, heat and model speed together.
 
-Physical design also changes sensing and communication: microphone placement,
-camera optics, mechanical vibration, antenna surroundings and connector strain
-belong in the prototype. A smaller model cannot repair every failure caused
-by a poor physical interface.
+Physical layout also shapes sensing and connectivity. Microphone placement near
+a noisy fan, camera optics behind a smudge-prone cover, mechanical vibration,
+metal near an antenna and cable strain all belong in your early prototype. A
+smaller or smarter model cannot always rescue a poor physical design.
 
 ## Three budgets you can change
 
-[Figure 8](#figure-8) puts the elementary calculations together. Change the
-assumptions separately: increasing camera resolution affects incoming data;
-changing weight precision affects payload; changing average power affects
-an energy estimate. These are different constraints and none alone proves
-a device will work.
+[Figure 8](#figure-8) puts [Equation (3)](#equation-3), [Equation (4)](#equation-4)
+and [Equation (7)](#equation-7) together. Change the assumptions separately:
+increasing camera resolution affects both incoming data rate and frame-buffer
+RAM; changing weight precision affects payload; changing average power affects
+the energy estimate. These are different constraints and none alone proves a
+device will work.
 
 <FocusCanvas size="wide" label="Interactive hardware budget calculations with stated units and assumptions">
 <HardwareBudget id="figure-8">
@@ -586,8 +674,7 @@ runtime versions, model and numerical format, sensor settings, power mode,
 ambient conditions, measurement method and workload. A multimeter checks
 rails and steady quantities; a scope checks waveforms and transients; a
 logic analyzer checks digital transactions; software tracing checks execution.
-Choose the instrument for the question. These are proposed learning practices,
-not a claim that measurements have been run for this article.
+Choose the instrument for the question.
 
 ### Plan how the device will keep working
 
@@ -618,15 +705,15 @@ performance. Choose with a supported workload and physical budget in hand.
 <FocusCanvas size="wide" label="Representative hardware platform roles and what to learn from them">
 <ComparisonTable id="hardware-platform-map" title="Platforms as learning examples" label="Hardware platform roles, examples and learning questions" itemLabel="roles">
 
-| Role and example | What is integrated | What it helps you learn |
-| --- | --- | --- |
-| **MCU board: Raspberry Pi Pico 2** | RP2350 CPU cores, on-chip SRAM and peripheral controllers; the board adds flash and connections.[^pico] | Distinguish the core, chip and board. Work within a small memory budget and inspect timing and I/O. |
-| **Connected MCU: ESP32-S3** | CPU cores, Wi-Fi, Bluetooth LE, peripherals and security hardware; board memory varies.[^esp] | Connect sensing, firmware, radios and energy states. Networking is part of the load. |
-| **MCU with NPU: STM32N657** | Cortex-M55 plus Neural-ART in the N6x7 AI line, with a camera/ISP path and external memory interfaces.[^stm-n6] | Follow supported model operations and memory placement. MCU and accelerator are compatible roles. |
-| **Linux single-board computer: Raspberry Pi 5** | An application processor, DRAM, I/O and connectors on a board; storage and expansion follow the board's interfaces.[^pi5] | Compare a computer board with a Pico MCU board. Explore Linux drivers, camera buffers, storage and power as separate parts of the device. |
-| **Application SoC: NXP i.MX 93** | Cortex-A55 application cores, Cortex-M33 control core, Ethos-U65 microNPU and external-memory interfaces.[^imx93] | Separate rich applications, control and inference within one heterogeneous system. |
-| **GPU compute module: Jetson Thor** | CPU, GPU and memory on modules; a developer kit adds a carrier and supporting hardware.[^jetson] | Integrate sensor pipelines, GPU software, module/carrier boundaries and sustained cooling. |
-| **Shared-memory computer: Apple silicon with MLX** | CPU and GPU can operate on the same memory pool through MLX.[^mlx] | Examine working sets, scheduling and memory contention. MLX CPU/GPU support does not imply Neural Engine execution. |
+| Role and example | Typical memory & power class | What is integrated | What it helps you learn |
+| --- | --- | --- | --- |
+| **MCU board: Raspberry Pi Pico 2** | Hundreds of KB SRAM · sub-watt | RP2350 CPU cores, on-chip SRAM and peripheral controllers; the board adds flash and connections.[^pico] | Distinguish the core, chip and board. Work within a small memory budget and inspect timing and I/O. |
+| **Connected MCU: ESP32-S3** | Hundreds of KB SRAM + optional MBs PSRAM · sub-watt to ~1 W radio peaks | CPU cores, Wi-Fi, Bluetooth LE, peripherals and security hardware; board memory varies.[^esp] | Connect sensing, firmware, radios and energy states. Networking is part of the load. |
+| **MCU with NPU: STM32N657** | MBs on-chip SRAM + external memory · low-watt embedded | Cortex-M55 plus Neural-ART in the N6x7 AI line, with a camera/ISP path and external memory interfaces.[^stm-n6] | Follow supported model operations and memory placement. MCU and accelerator are compatible roles. |
+| **Linux single-board computer: Raspberry Pi 5** | GBs LPDDR · several watts to ~10+ W under load | An application processor, DRAM, I/O and connectors on a board; storage and expansion follow the board's interfaces.[^pi5] | Compare a computer board with a Pico MCU board. Explore Linux drivers, camera buffers, storage and power as separate parts of the device. |
+| **Application SoC: NXP i.MX 93** | External LPDDR + on-chip SRAM · few-watt embedded | Cortex-A55 application cores, Cortex-M33 control core, Ethos-U65 microNPU and external-memory interfaces.[^imx93] | Separate rich applications, control and inference within one heterogeneous system. |
+| **GPU compute module: Jetson Thor** | Tens to 100+ GB unified DRAM · tens to 100+ W | CPU, GPU and memory on modules; a developer kit adds a carrier and supporting hardware.[^jetson] | Integrate sensor pipelines, GPU software, module/carrier boundaries and sustained cooling. |
+| **Shared-memory computer: Apple silicon with MLX** | Tens to hundreds of GB unified RAM · laptop/desktop power | CPU and GPU can operate on the same memory pool through MLX.[^mlx] | Examine working sets, scheduling and memory contention. MLX CPU/GPU support does not imply Neural Engine execution. |
 
 </ComparisonTable>
 </FocusCanvas>
@@ -641,8 +728,7 @@ the remote service behaves like a local function call.
 
 ## Check your understanding
 
-Try answering these before looking at the suggested reasoning. They are
-short design exercises, not measurements of particular products.
+Try answering these short design exercises before opening the suggested reasoning.
 
 <details>
 <summary>A camera board advertises an NPU and 8 MB of flash. Can our example RGB stream fit and run?</summary>
@@ -671,6 +757,17 @@ The inference measurement covers only one stage. Include acquisition,
 preprocessing, transfers, waiting and output; define the deadline and inspect
 variation and worst cases under contention. A stable average arrival rate
 does not establish that every response meets its deadline.
+
+</details>
+
+<details>
+<summary>You upgrade to a chip with 4× higher peak TOPS, but a decode-heavy model barely speeds up. Why?</summary>
+
+Check [Equation (5)](#equation-5): if the kernel is memory-bandwidth bound
+(<MathExpression tex="D/B \gt F/C" />), quadrupling peak arithmetic
+(<MathExpression tex="C" />) leaves the DRAM transfer time unchanged. Also
+check whether unsupported operators are falling back to the CPU or whether
+CPU preprocessing and buffer copies dominate the frame time.
 
 </details>
 
