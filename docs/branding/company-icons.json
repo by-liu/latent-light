@@ -2889,6 +2889,600 @@
           "physical-ai"
         ]
       }
+    },
+    {
+      "id": "hudl",
+      "name": "Hudl",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.hudl.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Hudl (Wyscout / Hudl StatsBomb)"
+      ],
+      "rightsHolder": "Hudl / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "ibm",
+      "name": "IBM",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.ibm.com/sports",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "IBM (watsonx Sports)"
+      ],
+      "rightsHolder": "IBM / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "whoop",
+      "name": "WHOOP",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.whoop.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "WHOOP"
+      ],
+      "rightsHolder": "WHOOP / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "strava",
+      "name": "Strava",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.strava.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Strava"
+      ],
+      "rightsHolder": "Strava / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "nex-team",
+      "name": "NEX Team",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.homecourt.ai/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "NEX Team (HomeCourt & Nex Playground)"
+      ],
+      "rightsHolder": "NEX Team / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "swingvision",
+      "name": "SwingVision",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://swing.vision/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "SwingVision"
+      ],
+      "rightsHolder": "SwingVision / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "arccos",
+      "name": "Arccos Golf",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.arccosgolf.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Arccos Golf"
+      ],
+      "rightsHolder": "Arccos Golf / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "traceup",
+      "name": "Trace",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://traceup.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Trace (TraceUp)"
+      ],
+      "rightsHolder": "Trace / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "rapsodo",
+      "name": "Rapsodo",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://rapsodo.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Rapsodo"
+      ],
+      "rightsHolder": "Rapsodo / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "gamechanger",
+      "name": "GameChanger",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://gc.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "GameChanger"
+      ],
+      "rightsHolder": "GameChanger / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "peloton",
+      "name": "Peloton",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.onepeloton.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Peloton (Peloton IQ)"
+      ],
+      "rightsHolder": "Peloton / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "tonal",
+      "name": "Tonal",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.tonal.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Tonal"
+      ],
+      "rightsHolder": "Tonal / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "garmin",
+      "name": "Garmin",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.garmin.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Garmin"
+      ],
+      "rightsHolder": "Garmin / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "zone7",
+      "name": "svexa / Zone7",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.zone7.ai/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "svexa / Zone7"
+      ],
+      "rightsHolder": "svexa / Zone7 / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "sensetime",
+      "name": "SenseTime",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.sensetime.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "SenseTime (SenseSports)"
+      ],
+      "rightsHolder": "SenseTime / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "keep",
+      "name": "Keep",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.keep.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Keep"
+      ],
+      "rightsHolder": "Keep / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "deepglint",
+      "name": "DeepGlint",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.deepglint.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "DeepGlint (格灵深瞳)"
+      ],
+      "rightsHolder": "DeepGlint / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "iflytek",
+      "name": "iFlytek",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.iflytek.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "iFlytek (Smart Sports)"
+      ],
+      "rightsHolder": "iFlytek / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "zepp-health",
+      "name": "Zepp Health",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.zepp.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Zepp Health (Amazfit / Zepp Coach)"
+      ],
+      "rightsHolder": "Zepp Health / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "huawei",
+      "name": "Huawei",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.huawei.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Huawei (Smart Venues & Ascend Sports)"
+      ],
+      "rightsHolder": "Huawei / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "sony-sports",
+      "name": "Sony Sports",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://pro.sony/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Sony Sports (Hawk-Eye, Beyond Sports, KinaTrax, STATSports)"
+      ],
+      "rightsHolder": "Sony Sports / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "genius-sports",
+      "name": "Genius Sports",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.geniussports.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Genius Sports (GeniusIQ, Second Spectrum, Dragon)"
+      ],
+      "rightsHolder": "Genius Sports / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "catapult",
+      "name": "Catapult Sports",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.catapult.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Catapult Sports"
+      ],
+      "rightsHolder": "Catapult Sports / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "stats-perform",
+      "name": "Stats Perform",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.statsperform.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Stats Perform (Opta)"
+      ],
+      "rightsHolder": "Stats Perform / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "sportradar",
+      "name": "Sportradar",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://sportradar.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Sportradar (Synergy Sports)"
+      ],
+      "rightsHolder": "Sportradar / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "veo-tech",
+      "name": "Veo Technologies",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.veo.co/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Veo Technologies"
+      ],
+      "rightsHolder": "Veo Technologies / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "pixellot",
+      "name": "Pixellot",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.pixellot.tv/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Pixellot"
+      ],
+      "rightsHolder": "Pixellot / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "wsc-sports",
+      "name": "WSC Sports",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://wsc-sports.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "WSC Sports"
+      ],
+      "rightsHolder": "WSC Sports / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "skillcorner",
+      "name": "SkillCorner",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.skillcorner.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "SkillCorner"
+      ],
+      "rightsHolder": "SkillCorner / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "spiideo",
+      "name": "Spiideo",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.spiideo.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Spiideo"
+      ],
+      "rightsHolder": "Spiideo / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "trackman",
+      "name": "TrackMan",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.trackman.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "TrackMan"
+      ],
+      "rightsHolder": "TrackMan / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "kitman-labs",
+      "name": "Kitman Labs",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.kitmanlabs.com/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Kitman Labs"
+      ],
+      "rightsHolder": "Kitman Labs / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
+    },
+    {
+      "id": "bolt6",
+      "name": "Bolt6",
+      "asset": null,
+      "status": "initials fallback",
+      "checkedAt": "2026-12-04T22:55:00.000Z",
+      "sourcePage": "https://www.bolt6.ai/",
+      "sourceUrl": null,
+      "sha256": null,
+      "sourceDimensions": null,
+      "identityLabels": [
+        "Bolt6"
+      ],
+      "rightsHolder": "Bolt6 / respective mark owner; no rights transfer asserted",
+      "identityReview": "No third party logo artwork reproduced; reviewed plain-text initials fallback.",
+      "transformation": "Original plain-text initials, not an imitation of a logo.",
+      "reuseAssessment": null
     }
   ]
 }

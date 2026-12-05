@@ -31,7 +31,8 @@
     "name": "Alibaba",
     "keys": [
       "alibabagroup.com",
-      "github.com/alibaba-damo-academy/RynnBrain"
+      "github.com/alibaba-damo-academy/RynnBrain",
+      "alibabacloud.com"
     ],
     "initials": "AL",
     "asset": null
@@ -40,7 +41,8 @@
     "id": "amazon",
     "name": "Amazon",
     "keys": [
-      "aboutamazon.com"
+      "aboutamazon.com",
+      "aws.amazon.com"
     ],
     "initials": "AM",
     "asset": "/company-icons/amazon.png"
@@ -103,7 +105,8 @@
     "id": "baidu",
     "name": "Baidu",
     "keys": [
-      "wenxin.baidu.com"
+      "wenxin.baidu.com",
+      "cloud.baidu.com"
     ],
     "initials": "BA",
     "asset": "/company-icons/baidu.png"
@@ -984,5 +987,302 @@
     ],
     "initials": "YU",
     "asset": "/company-icons/yutori.png"
+  },
+  {
+    "id": "hudl",
+    "name": "Hudl",
+    "keys": [
+      "hudl.com"
+    ],
+    "initials": "HU",
+    "asset": null
+  },
+  {
+    "id": "ibm",
+    "name": "IBM",
+    "keys": [
+      "ibm.com"
+    ],
+    "initials": "IB",
+    "asset": null
+  },
+  {
+    "id": "whoop",
+    "name": "WHOOP",
+    "keys": [
+      "whoop.com"
+    ],
+    "initials": "WH",
+    "asset": null
+  },
+  {
+    "id": "strava",
+    "name": "Strava",
+    "keys": [
+      "strava.com"
+    ],
+    "initials": "ST",
+    "asset": null
+  },
+  {
+    "id": "nex-team",
+    "name": "NEX Team",
+    "keys": [
+      "homecourt.ai"
+    ],
+    "initials": "NX",
+    "asset": null
+  },
+  {
+    "id": "swingvision",
+    "name": "SwingVision",
+    "keys": [
+      "swing.vision"
+    ],
+    "initials": "SV",
+    "asset": null
+  },
+  {
+    "id": "arccos",
+    "name": "Arccos Golf",
+    "keys": [
+      "arccosgolf.com"
+    ],
+    "initials": "AR",
+    "asset": null
+  },
+  {
+    "id": "traceup",
+    "name": "Trace",
+    "keys": [
+      "traceup.com"
+    ],
+    "initials": "TR",
+    "asset": null
+  },
+  {
+    "id": "rapsodo",
+    "name": "Rapsodo",
+    "keys": [
+      "rapsodo.com"
+    ],
+    "initials": "RA",
+    "asset": null
+  },
+  {
+    "id": "gamechanger",
+    "name": "GameChanger",
+    "keys": [
+      "gc.com"
+    ],
+    "initials": "GC",
+    "asset": null
+  },
+  {
+    "id": "peloton",
+    "name": "Peloton",
+    "keys": [
+      "onepeloton.com"
+    ],
+    "initials": "PE",
+    "asset": null
+  },
+  {
+    "id": "tonal",
+    "name": "Tonal",
+    "keys": [
+      "tonal.com"
+    ],
+    "initials": "TO",
+    "asset": null
+  },
+  {
+    "id": "garmin",
+    "name": "Garmin",
+    "keys": [
+      "garmin.com"
+    ],
+    "initials": "GA",
+    "asset": null
+  },
+  {
+    "id": "zone7",
+    "name": "svexa / Zone7",
+    "keys": [
+      "zone7.ai"
+    ],
+    "initials": "Z7",
+    "asset": null
+  },
+  {
+    "id": "sensetime",
+    "name": "SenseTime",
+    "keys": [
+      "sensetime.com"
+    ],
+    "initials": "SE",
+    "asset": null
+  },
+  {
+    "id": "keep",
+    "name": "Keep",
+    "keys": [
+      "keep.com"
+    ],
+    "initials": "KE",
+    "asset": null
+  },
+  {
+    "id": "deepglint",
+    "name": "DeepGlint",
+    "keys": [
+      "deepglint.com"
+    ],
+    "initials": "DG",
+    "asset": null
+  },
+  {
+    "id": "iflytek",
+    "name": "iFlytek",
+    "keys": [
+      "iflytek.com"
+    ],
+    "initials": "IF",
+    "asset": null
+  },
+  {
+    "id": "zepp-health",
+    "name": "Zepp Health",
+    "keys": [
+      "zepp.com"
+    ],
+    "initials": "ZH",
+    "asset": null
+  },
+  {
+    "id": "huawei",
+    "name": "Huawei",
+    "keys": [
+      "huawei.com"
+    ],
+    "initials": "HW",
+    "asset": null
+  },
+  {
+    "id": "sony-sports",
+    "name": "Sony Sports",
+    "keys": [
+      "pro.sony"
+    ],
+    "initials": "SO",
+    "asset": null
+  },
+  {
+    "id": "genius-sports",
+    "name": "Genius Sports",
+    "keys": [
+      "geniussports.com"
+    ],
+    "initials": "GS",
+    "asset": null
+  },
+  {
+    "id": "catapult",
+    "name": "Catapult Sports",
+    "keys": [
+      "catapult.com"
+    ],
+    "initials": "CA",
+    "asset": null
+  },
+  {
+    "id": "stats-perform",
+    "name": "Stats Perform",
+    "keys": [
+      "statsperform.com"
+    ],
+    "initials": "SP",
+    "asset": null
+  },
+  {
+    "id": "sportradar",
+    "name": "Sportradar",
+    "keys": [
+      "sportradar.com"
+    ],
+    "initials": "SR",
+    "asset": null
+  },
+  {
+    "id": "veo-tech",
+    "name": "Veo Technologies",
+    "keys": [
+      "veo.co"
+    ],
+    "initials": "VE",
+    "asset": null
+  },
+  {
+    "id": "pixellot",
+    "name": "Pixellot",
+    "keys": [
+      "pixellot.tv"
+    ],
+    "initials": "PX",
+    "asset": null
+  },
+  {
+    "id": "wsc-sports",
+    "name": "WSC Sports",
+    "keys": [
+      "wsc-sports.com"
+    ],
+    "initials": "WS",
+    "asset": null
+  },
+  {
+    "id": "skillcorner",
+    "name": "SkillCorner",
+    "keys": [
+      "skillcorner.com"
+    ],
+    "initials": "SC",
+    "asset": null
+  },
+  {
+    "id": "spiideo",
+    "name": "Spiideo",
+    "keys": [
+      "spiideo.com"
+    ],
+    "initials": "SD",
+    "asset": null
+  },
+  {
+    "id": "trackman",
+    "name": "TrackMan",
+    "keys": [
+      "trackman.com"
+    ],
+    "initials": "TM",
+    "asset": null
+  },
+  {
+    "id": "kitman-labs",
+    "name": "Kitman Labs",
+    "keys": [
+      "kitmanlabs.com"
+    ],
+    "initials": "KL",
+    "asset": null
+  },
+  {
+    "id": "bolt6",
+    "name": "Bolt6",
+    "keys": [
+      "bolt6.ai"
+    ],
+    "initials": "B6",
+    "asset": null
   }
 ]

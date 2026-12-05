@@ -1,0 +1,52 @@
+{
+  "schema_version": 3,
+  "topic_id": "sports-ai",
+  "status": "complete",
+  "coverage": {
+    "us_companies": "16 company groups across pro tracking, broadcast, youth cameras, wearables and consumer coaching",
+    "china_companies": "8 company groups across Olympic 3D broadcast, national teams, smart campus PE and consumer fitness",
+    "global_companies": "14 standout company groups across Europe, Israel, Japan and Australia",
+    "world_and_video_models": "3D/4D Gaussian splatting & Olympic replay, TacticAI tactical world models and 2025-2026 generative video physics failure boundaries",
+    "skeptical_boundaries": "ML injury prediction overfitting, NFLPA/NBPA CBA biometric governance and broadcast occlusion limits"
+  },
+  "open_questions": [
+    "How close can single-camera smartphone and broadcast-only 3D pose get to research-grade markerless capture?",
+    "Will hybrid video-plus-physics simulators move from set pieces into open-play tactical preparation?",
+    "Can consumer AI form coaching sustain multi-year retention beyond novelty?",
+    "What privacy and consent norms will govern minor biometric and video data in youth and campus sports?"
+  ],
+  "recommended_next_direction": null,
+  "last_seen": "2026-12-05T05:57:00Z",
+  "output": {
+    "kind": "site-page",
+    "path": "src/content/docs/products-markets/landscapes/sports-ai.mdx",
+    "status": "reviewed",
+    "revision": 1,
+    "updated": "2026-12-04",
+    "evidence_cutoff": "2026-12-04",
+    "audience": "AI builders, product thinkers and engineers exploring Sports AI"
+  },
+  "quality_gate": {
+    "evidence_verified": true,
+    "contradictions_reviewed": true,
+    "output_reviewed": true,
+    "visuals_reviewed": true
+  },
+  "delivery_checks": {
+    "validation": {
+      "status": "passed",
+      "method": "mise exec node@24.21.0 -- npm run validate (49 deployment tests, 196 content tests, astro check, 109-page build, 108 lint-clean files)",
+      "checked_at": "2026-12-05T05:55:54Z"
+    },
+    "rendering": {
+      "status": "passed",
+      "method": "Visual inspection of generated overview artwork (1376x768 WebP) plus live HTML/anchor/table/filter verification on http://127.0.0.1:4327/products-markets/landscapes/sports-ai/ and hub",
+      "checked_at": "2026-12-05T05:56:44Z"
+    },
+    "exports": {
+      "status": "passed",
+      "method": "Verified /products-markets/landscapes/sports-ai/index.md on live dev server and via landscapes-content.test.mjs (zero raw component tags, all 38 rows and 29 citations preserved)",
+      "checked_at": "2026-12-05T05:56:44Z"
+    }
+  }
+}

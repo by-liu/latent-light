@@ -9,7 +9,7 @@ import {readLandscapeCards, landscapeMapAsMarkdown} from '../plugins/landscape-m
 import {researchTableAsMarkdown, readCompanyBases} from '../plugins/research-table.mjs';
 import {landscapeOverviewAsMarkdown} from '../plugins/landscape-overview.mjs';
 
-const slugs = ['consumer-ai', 'personal-agents', 'china-consumer-ai', 'physical-ai'];
+const slugs = ['consumer-ai', 'personal-agents', 'china-consumer-ai', 'physical-ai', 'sports-ai'];
 const read = relative => readFile(new URL('../'+relative, import.meta.url), 'utf8');
 const componentMap = {LandscapeMap:landscapeMapAsMarkdown.render, ResearchTable:researchTableAsMarkdown.render,LandscapeOverview:landscapeOverviewAsMarkdown.render};
 
@@ -78,7 +78,7 @@ test('AI Landscapes is under Products & Markets, not AI Technology', async () =>
   for(const slug of slugs) assert.ok(markdown.includes(`/products-markets/landscapes/${slug}/`));
 });
 
-const expectedRows = {'consumer-ai':[36], 'personal-agents':[23], 'china-consumer-ai':[26], 'physical-ai':[52]};
+const expectedRows = {'consumer-ai':[36], 'personal-agents':[23], 'china-consumer-ai':[26], 'physical-ai':[52], 'sports-ai':[38]};
 for (const slug of slugs) test(slug+': complete company explorers and citations export without controls', async () => {
   const filePath='src/content/docs/products-markets/landscapes/'+slug+'.mdx';
   const body=await read(filePath);
@@ -119,7 +119,8 @@ test('Landscapes include broad ecosystems and clarify current evidence limits',a
     'consumer-ai':['OpenAI / ChatGPT','Google / Gemini','Microsoft / Copilot','Meta / Meta AI','Apple / Apple Intelligence','Amazon / Alexa+'],
     'personal-agents':['ChatGPT agent','Gemini, Spark','explicit payment','invite-only'],
     'china-consumer-ai':['ByteDance','Tencent','Alibaba','Baidu','DeepSeek','Moonshot','MiniMax'],
-    'physical-ai':['Google DeepMind','Amazon Robotics','Tesla / Optimus','Boston Dynamics / Atlas']
+    'physical-ai':['Google DeepMind','Amazon Robotics','Tesla / Optimus','Boston Dynamics / Atlas'],
+    'sports-ai':['Hudl','WHOOP','Alibaba Cloud','Sony Sports','Google DeepMind','World models and video models in sports']
   };
   for(const [slug,labels] of Object.entries(examples)){
     const body=await read('src/content/docs/products-markets/landscapes/'+slug+'.mdx');

@@ -182,6 +182,7 @@ const nimbusConfig = defineNimbusConfig({
           { label: "Personal AI Agents", link: "/products-markets/landscapes/personal-agents/" },
           { label: "China’s Consumer AI Ecosystem", link: "/products-markets/landscapes/china-consumer-ai/" },
           { label: "Physical AI", link: "/products-markets/landscapes/physical-ai/" },
+          { label: "Sports AI", link: "/products-markets/landscapes/sports-ai/" },
         ] },
       ] },
       { label: "About", items: [
