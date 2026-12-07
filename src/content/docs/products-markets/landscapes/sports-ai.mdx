@@ -1,12 +1,14 @@
 ---
 title: Sports AI
 description: A U.S., China and global landscape of sports tracking, officiating, coaching, broadcast automation, consumer fitness and world and video models.
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-06
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
 import LandscapeOverview from '../../../../components/landscapes/LandscapeOverview.astro';
 import ResearchTable from '../../../../components/landscapes/ResearchTable.astro';
+import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
+import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 Sports is one of the hardest real-world environments for AI: fast, occluded
 multi-agent motion, split-second physics, tiny pro-league customer counts and
@@ -116,6 +118,47 @@ consumer retention.
 | **Workflow & economics** | Sells into pro clubs, youth/campus programs, broadcasters or consumers | How does it escape the tiny pro-team TAM ceiling without drowning in hardware churn? |
 | **Evidence & governance** | Validates athletic outcomes and protects athlete biometric rights | Is there independent longitudinal proof, and who owns the data under player-union rules? |
 
+## Six real-world use cases
+
+Because "Sports AI" covers everything from Wimbledon line calls to a high-school
+soccer tripod, it helps to see the main applications side by side.
+[Figure 2](#figure-2) illustrates six concrete use cases across pro venues,
+youth and campus programs, and everyday athletes.
+
+<FocusCanvas size="figure" label="Six real-world Sports AI use cases across pro, youth, campus and consumer settings">
+<SourceFigure id="figure-2" src="/figures/landscapes/sports-ai-use-cases-v1.webp" zoomable fitInitially minWidth={780} alt="Six real-world Sports AI use cases in a 2-by-3 schematic grid: (1) Automated Officiating showing 3D player skeleton and ball-contact plane for sub-second line calls and offside (Hawk-Eye, GeniusIQ); (2) 360-degree Volumetric Replay showing a ring of stadium cameras orbiting a mid-air ski jumper in 15 to 20 seconds (Alibaba Cloud, Beyond Sports); (3) Tactical World Model showing a top-down football corner-kick graph with counterfactual player shift arrows (DeepMind TacticAI); (4) Youth Auto-Camera showing a portable dual-lens tripod tracking a soccer ball with no human operator (Veo, Pixellot, Trace); (5) Smart Campus PE Exam showing an overhead school gym camera scoring a student long jump without wearables (DeepGlint, iFlytek); and (6) Phone and Wearable Coach showing an iPhone on a tennis fence tracking ball bounce alongside a wrist wearable HRV recovery curve (SwingVision, WHOOP, Keep).">
+<div slot="image">
+
+![Six real-world Sports AI use cases: Automated Officiating, 360-degree Volumetric Replay, Tactical World Model, Youth Auto-Camera, Smart Campus PE Exam, and Phone and Wearable Coach.](/figures/landscapes/sports-ai-use-cases-v1.webp)
+
+</div>
+
+**Figure 2.** Six representative Sports AI use cases, from certified multi-camera stadium officiating to single-phone coaching and smart campus PE exams. Author’s synthesis; AI-generated illustration.[^sony-statsports][^genius-iq][^alibaba-olympics][^tacticai][^veo-funding][^deepglint-pe][^swingvision][^whoop-funding]
+
+</SourceFigure>
+</FocusCanvas>
+
+Each use case operates under completely different constraints:
+
+1. **Automated officiating** demands sub-second latency, millimeter calibration
+   and federation certification, which is why multi-camera arrays (Hawk-Eye,
+   GeniusIQ, Bolt6) remain mandatory.
+2. **360° volumetric replay** trades sub-second latency for 15–20 seconds of
+   cloud reconstruction so broadcasters can freeze and orbit an athlete mid-air
+   without rescheduling the live game.[^alibaba-olympics]
+3. **Tactical world models** run offline between matches, turning structured
+   player-and-ball graphs into counterfactual "what-if" setup advice for
+   coaches.[^tacticai]
+4. **Youth auto-cameras** prioritize zero-operator simplicity: a parent or coach
+   raises a tripod once and gets full-match video plus per-player highlights in
+   the cloud.[^veo-funding][^trace-funding]
+5. **Smart campus PE exams** replace stopwatches and tape measures with fixed
+   overhead markerless vision that grades standardized student tests at school
+   scale.[^deepglint-pe]
+6. **Phone and wearable coaching** optimizes for zero-setup daily habit, pairing
+   a smartphone camera on a court fence or a screenless wrist strap with
+   automated shot charts and recovery guidance.[^swingvision][^whoop-funding]
+
 ## Why Sports AI splits into two very different businesses
 
 A common mistake when entering Sports AI is assuming that selling AI to
@@ -146,13 +189,39 @@ That structural ceiling explains almost every major move in the industry:
   how punishing expensive home hardware becomes when acquisition costs rise and
   novelty fades.[^whoop-funding][^strava-tender][^nex-funding][^tonal-funding]
 
+[Figure 3](#figure-3) traces how the same underlying problem (turning live
+athletic motion into a useful output) splits into three completely different
+hardware, latency and monetization pipelines.
+
+<FocusCanvas size="wide" label="Three Sports AI pipelines: pro stadium, youth and campus, and consumer">
+<ModelFlow id="figure-3" title="Three Sports AI pipelines: hardware, latency and business model" lanesJson='[{"label":"Pro stadium (officiating & 3D broadcast)","note":"Funded by league media rights and federation contracts; tiny customer count, high contract value.","steps":[{"label":"Capture","detail":"10 to 30+ calibrated stadium cameras, radar or RFID tags"},{"label":"Model & state","detail":"3D skeletal pose, ball spin and volumetric mesh (Hawk-Eye, GeniusIQ, Alibaba Cloud)","accent":true},{"label":"Output & latency","detail":"Sub-second offside / line call or 15–20 s 360° replay"}]},{"label":"Youth & campus (auto-production & PE)","note":"Funded by club, parent or school budgets; scales across tens of thousands of venues.","steps":[{"label":"Capture","detail":"1 portable dual-lens tripod or fixed gym camera (Veo, Pixellot, DeepGlint)"},{"label":"Model & state","detail":"Cloud ball-following stitch, event tagging or markerless PE pose","accent":true},{"label":"Output & latency","detail":"Automated match stream, player clips or standardized exam score"}]},{"label":"Consumer (phone & wearable coaching)","note":"Funded by direct hardware and recurring membership; retention and setup friction decide survival.","steps":[{"label":"Capture","detail":"Single smartphone camera or wrist optical/IMU sensor (SwingVision, WHOOP, Keep)"},{"label":"Model & state","detail":"On-device shot/form tracking or HRV recovery coaching","accent":true},{"label":"Output & latency","detail":"Live shot chart, form cue or daily strain/recovery plan"}]}]' footer="Pipeline boundaries overlap: Hudl spans youth cameras and pro analytics, while Sony spans stadium optics and GPS wearables.">
+
+**Figure 3.** How hardware capture, AI processing, latency and business models diverge across pro, youth/campus and consumer Sports AI. Author’s synthesis.[^sony-statsports][^genius-iq][^alibaba-olympics][^veo-funding][^deepglint-pe][^swingvision][^whoop-funding]
+
+</ModelFlow>
+</FocusCanvas>
+
 ## World models and video models in sports
 
 The most consequential technical shift in Sports AI over 2024–2026 is moving
 from flat 2D player dots toward **volumetric 3D/4D reconstruction** and
 **predictive world models** that can replay or simulate plays from any angle.
-It helps to separate three very different capabilities that often get lumped
-together.
+[Figure 4](#figure-4) separates three very different capabilities that often get
+lumped together: what is shipping live today, what is in early pro adoption, and
+where general-purpose generative video models still break on sports physics.
+
+<FocusCanvas size="figure" label="World models versus video models in sports: reconstruction, tactical simulation and physics boundaries">
+<SourceFigure id="figure-4" src="/figures/landscapes/sports-ai-world-video-v1.webp" zoomable fitInitially minWidth={780} alt="Three-column comparison of World Models vs. Video Models in Sports: Column 1 (3D/4D Reconstruction, Shipping Now) shows a ring of synchronized cameras producing 3D mesh and 4D Gaussian splats for 360-degree free-viewpoint orbit replay, grounded in real multi-camera geometry (Alibaba Cloud 360, Sony Beyond Sports, GeniusIQ Dragon); Column 2 (Tactical World Models, Early Pro) shows a football pitch graph of player nodes and ball undergoing a counterfactual shift of moving a defender 2 meters to predict receiver and shot odds using structured state and geometric deep learning (DeepMind TacticAI, open-play simulators); Column 3 (Generative Video Models, Physics Boundary) shows two failure modes: (a) fast collision error with momentum damping or wrong bounce when a bat hits a ball, and (b) occlusion loss where a ball vanishes or duplicates behind a player, highlighting that visual plausibility does not equal Newtonian physics because frame-compressed pixels lack explicit 3D state.">
+<div slot="image">
+
+![World Models vs. Video Models in Sports: 3D/4D Reconstruction (shipping now), Tactical World Models (early pro), and Generative Video Models (physics boundary).](/figures/landscapes/sports-ai-world-video-v1.webp)
+
+</div>
+
+**Figure 4.** Separating live multi-camera 3D/4D reconstruction, structured tactical world models and pixel-based generative video models in sports. Author’s synthesis; AI-generated illustration.[^alibaba-olympics][^sony-statsports][^genius-iq][^tacticai][^world-models-sports][^video-physics]
+
+</SourceFigure>
+</FocusCanvas>
 
 ### 1. Live 3D/4D reconstruction and Gaussian splatting (shipping now)
 

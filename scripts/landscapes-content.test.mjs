@@ -8,10 +8,12 @@ import {renderEntryAsMarkdown} from '@cloudflare/nimbus-docs';
 import {readLandscapeCards, landscapeMapAsMarkdown} from '../plugins/landscape-map.mjs';
 import {researchTableAsMarkdown, readCompanyBases} from '../plugins/research-table.mjs';
 import {landscapeOverviewAsMarkdown} from '../plugins/landscape-overview.mjs';
+import {sourceFigureAsMarkdown} from '../plugins/source-figure.mjs';
+import {modelFlowAsMarkdown} from '../plugins/model-flow.mjs';
 
 const slugs = ['consumer-ai', 'personal-agents', 'china-consumer-ai', 'physical-ai', 'sports-ai'];
 const read = relative => readFile(new URL('../'+relative, import.meta.url), 'utf8');
-const componentMap = {LandscapeMap:landscapeMapAsMarkdown.render, ResearchTable:researchTableAsMarkdown.render,LandscapeOverview:landscapeOverviewAsMarkdown.render};
+const componentMap = {LandscapeMap:landscapeMapAsMarkdown.render, ResearchTable:researchTableAsMarkdown.render,LandscapeOverview:landscapeOverviewAsMarkdown.render,SourceFigure:sourceFigureAsMarkdown.render,ModelFlow:modelFlowAsMarkdown.render};
 
 test('LandscapeMap rejects malformed data and markup', () => {
   for (const value of [undefined, '{}', '[]', '[{"label":"Missing fields"}]',
