@@ -5,6 +5,7 @@ lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
 import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://www.aboutamazon.com/news/aws/introducing-amazon-ergo" modelHref="https://huggingface.co/Amazon-FMR/Ergo" modelName="Amazon-FMR/Ergo" />
@@ -37,12 +38,26 @@ Study scope: the **Amazon Ergo** (`Amazon-FMR/Ergo`) 1.0 release announced Decem
 
 Every token entering Amazon Ergo passes through a 64-layer residual stack with hidden width 8,192 and a 262,144-token vocabulary.[^specs][^vllm] Inside each block, attention and feed-forward capacity are split along two complementary axes: local-versus-global sequence mixing, and shared-versus-routed MoE computation.
 
-[Figure 1](#figure-1) traces how one token moves through Ergo's repeating four-layer cycle and sparse MoE feed-forward block.[^specs][^vllm]
+[Figure 2](#figure-2) traces how one token moves through Ergo's repeating four-layer cycle and sparse MoE feed-forward block.[^specs][^vllm]
+
+As shown in [Figure 1](#figure-1), the core architectural pieces fit together in one end-to-end flow.[^figure]
+
+<FocusCanvas size="wide" label="Amazon Ergo 3:1 hybrid attention and Trainium3 co-design architecture">
+<SourceFigure id="figure-1" src="/figures/model-studies/amazon-ergo/architecture.png" alt="Amazon Ergo diagram showing 1M code/tool input into a 64-layer 1.1T/55B MoE backbone with 3x sliding-window attention (W=512 RoPE) and 1x global attention (NoPE GQA 64Q/8KV) plus 256 routed experts, feeding an always-on reasoning stream across open-weight GPU and AWS Trainium3/Trainium3SR serving" minWidth={560}>
+<div slot="image">
+
+![Amazon Ergo 3:1 hybrid attention and Trainium3 co-design architecture](/figures/model-studies/amazon-ergo/architecture.png)
+
+</div>
+
+**Figure 1.** Architecture overview of Amazon Ergo: 3:1 sliding-window/global attention, 256-expert MoE, and dual GPU / Trainium3SR deployment paths. Original visual synthesis from public specifications.[^figure]
+</SourceFigure>
+</FocusCanvas>
 
 <FocusCanvas size="wide" label="Amazon Ergo repeating four-layer hybrid attention cycle and 256-expert sparse MoE routing">
-<ModelFlow id="figure-1" title="Amazon Ergo: 3:1 sliding-window attention and 55B-active MoE path" lanesJson='[{"label":"Repeating 4-layer attention rhythm (x16 cycles = 64 layers)","note":"Three local SWA-512 layers handle nearby syntax and code structure, while every fourth layer attends globally across up to 1M tokens without RoPE.","steps":[{"label":"Layers 1 to 3: SWA-512","detail":"GQA (64 Q / 8 KV heads, dim 128) with RoPE over a 512-token local window"},{"label":"Layer 4: Global NoPE","detail":"Full-context GQA (64 Q / 8 KV heads, dim 128) with no positional encoding for long-range recall","accent":true}]},{"label":"Sparse MoE block per layer","note":"Combining one always-active shared expert with top-8 routing over 256 specialists keeps active compute near 55B while holding 1.1T total capacity.","steps":[{"label":"Token router","detail":"Scores 256 routed experts per token from the 8,192-wide hidden state"},{"label":"Top-8 routed + 1 shared","detail":"Runs 8 selected specialists in parallel with 1 always-on shared expert","accent":true},{"label":"Residual merge","detail":"Sums weighted expert outputs back into the 8,192-wide stream"}]}]' footer="Layer counts, head geometry, and 3:1 SWA-512/NoPE layout reflect published Amazon-FMR/Ergo configuration metadata.">
+<ModelFlow id="figure-2" title="Amazon Ergo: 3:1 sliding-window attention and 55B-active MoE path" lanesJson='[{"label":"Repeating 4-layer attention rhythm (x16 cycles = 64 layers)","note":"Three local SWA-512 layers handle nearby syntax and code structure, while every fourth layer attends globally across up to 1M tokens without RoPE.","steps":[{"label":"Layers 1 to 3: SWA-512","detail":"GQA (64 Q / 8 KV heads, dim 128) with RoPE over a 512-token local window"},{"label":"Layer 4: Global NoPE","detail":"Full-context GQA (64 Q / 8 KV heads, dim 128) with no positional encoding for long-range recall","accent":true}]},{"label":"Sparse MoE block per layer","note":"Combining one always-active shared expert with top-8 routing over 256 specialists keeps active compute near 55B while holding 1.1T total capacity.","steps":[{"label":"Token router","detail":"Scores 256 routed experts per token from the 8,192-wide hidden state"},{"label":"Top-8 routed + 1 shared","detail":"Runs 8 selected specialists in parallel with 1 always-on shared expert","accent":true},{"label":"Residual merge","detail":"Sums weighted expert outputs back into the 8,192-wide stream"}]}]' footer="Layer counts, head geometry, and 3:1 SWA-512/NoPE layout reflect published Amazon-FMR/Ergo configuration metadata.">
 
-**Figure 1.** One token's path through Amazon Ergo's 3:1 sliding-window attention cycle and 256-expert MoE layer. Original synthesis from public model configuration and serving documentation.[^specs][^vllm]
+**Figure 2.** One token's path through Amazon Ergo's 3:1 sliding-window attention cycle and 256-expert MoE layer. Original synthesis from public model configuration and serving documentation.[^specs][^vllm]
 
 </ModelFlow>
 </FocusCanvas>
@@ -63,12 +78,12 @@ Amazon describes a split hardware training pipeline: pretraining ran on large AW
 
 Long-horizon software agents spend most of their wall-clock time waiting for sequential decode steps across dozens of repository edits and test runs. Ergo's serving story splits cleanly into two paths: open-weights self-hosting and Trainium-accelerated Bedrock inference.
 
-[Figure 2](#figure-2) contrasts how Ergo's weights map onto standard GPU clusters versus AWS's Trainium3 and Trainium3SR disaggregated architecture.[^card][^announcement]
+[Figure 3](#figure-3) contrasts how Ergo's weights map onto standard GPU clusters versus AWS's Trainium3 and Trainium3SR disaggregated architecture.[^card][^announcement]
 
 <FocusCanvas size="wide" label="Amazon Ergo deployment paths: open-weights GPU serving vs AWS Trainium3 and Trainium3SR disaggregated inference">
-<ModelFlow id="figure-2" title="Amazon Ergo deployment: open weights and Trainium3SR disaggregation" lanesJson='[{"label":"Self-hosted open weights","note":"MXFP4 and MXFP8 checkpoints reduce memory bandwidth pressure so multi-GPU nodes can host 1.1T weights via vLLM or SGLang.","steps":[{"label":"Checkpoint selection","detail":"MXFP4 default, MXFP8, or BF16 weights under Amazon Ergo Open-Weights License"},{"label":"Inference engine","detail":"vLLM or SGLang serving with native SWA-512 cache management and separated reasoning_content"},{"label":"Custom adaptation","detail":"SageMaker AI, NeMo RL, SkyRL, or Miles fine-tuning and RL"}]},{"label":"Managed Bedrock on Trainium3 / Trainium3SR","note":"Separating compute-heavy prompt prefill from bandwidth-bound token decode targets interactive multi-step coding loops.","steps":[{"label":"Prefill on Trainium3","detail":"Processes long repository contexts up to 1M tokens; standard Bedrock serving exceeds 400 tok/s"},{"label":"SRAM decode (Trainium3SR)","detail":"Limited-preview SRAM companion chip accelerates token-by-token MoE decode up to 2,200 tok/s","accent":true},{"label":"Enterprise boundary","detail":"Zero-data-retention and zero-operator-access Bedrock controls"}]}]' footer="Throughput figures (400+ tok/s on Trainium3; up to 2,200 tok/s in Trainium3SR Turbo preview) are vendor-reported AWS launch numbers.">
+<ModelFlow id="figure-3" title="Amazon Ergo deployment: open weights and Trainium3SR disaggregation" lanesJson='[{"label":"Self-hosted open weights","note":"MXFP4 and MXFP8 checkpoints reduce memory bandwidth pressure so multi-GPU nodes can host 1.1T weights via vLLM or SGLang.","steps":[{"label":"Checkpoint selection","detail":"MXFP4 default, MXFP8, or BF16 weights under Amazon Ergo Open-Weights License"},{"label":"Inference engine","detail":"vLLM or SGLang serving with native SWA-512 cache management and separated reasoning_content"},{"label":"Custom adaptation","detail":"SageMaker AI, NeMo RL, SkyRL, or Miles fine-tuning and RL"}]},{"label":"Managed Bedrock on Trainium3 / Trainium3SR","note":"Separating compute-heavy prompt prefill from bandwidth-bound token decode targets interactive multi-step coding loops.","steps":[{"label":"Prefill on Trainium3","detail":"Processes long repository contexts up to 1M tokens; standard Bedrock serving exceeds 400 tok/s"},{"label":"SRAM decode (Trainium3SR)","detail":"Limited-preview SRAM companion chip accelerates token-by-token MoE decode up to 2,200 tok/s","accent":true},{"label":"Enterprise boundary","detail":"Zero-data-retention and zero-operator-access Bedrock controls"}]}]' footer="Throughput figures (400+ tok/s on Trainium3; up to 2,200 tok/s in Trainium3SR Turbo preview) are vendor-reported AWS launch numbers.">
 
-**Figure 2.** Open-weights self-hosting alongside AWS Trainium3 and Trainium3SR disaggregated serving for Amazon Ergo. Original synthesis from launch announcements and model cards.[^card][^announcement]
+**Figure 3.** Open-weights self-hosting alongside AWS Trainium3 and Trainium3SR disaggregated serving for Amazon Ergo. Original synthesis from launch announcements and model cards.[^card][^announcement]
 
 </ModelFlow>
 </FocusCanvas>
@@ -99,3 +114,4 @@ Even with those boundaries, the architectural lesson is crisp. Combining a 3:1 S
 [^vllm]: vLLM and SGLang day-one serving documentation for Amazon Ergo, noting 262,144 vocabulary size, 3:1 SWA-512 (RoPE) to global (NoPE) attention layers, and MXFP4/MXFP8 serving support.
 [^benchmarks]: Amazon Science and AWS launch evaluation notes on DeepSWE (74.2%), AutomationBench-AA (70.0% and accompanying benchmark quality audit), and Terminal-Bench 4.0 (46.2%).
 [^rl-ecosystem]: Ecosystem post-training notes for Amazon Ergo, including early-access GRPO support in NVIDIA NeMo RL and LoRA RL integration in SkyRL (vLLM) and Miles (SGLang).
+[^figure]: [Figure provenance](/figures/model-studies/amazon-ergo/SOURCES.md). Original AI-generated architectural synthesis created for Latent Light from cited public specifications.

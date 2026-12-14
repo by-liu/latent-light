@@ -5,6 +5,7 @@ lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
 import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://github.com/QwenLM/Qwen4" modelHref="https://huggingface.co/Qwen/Qwen4-35B-A3B" modelName="Qwen/Qwen4-35B-A3B" />
@@ -43,12 +44,26 @@ Three weeks later, on December 3-4, 2026, the team published **Qwen4-35B-A3B** u
 
 A standard transformer pays twice for long context: every layer stores keys and values for every past token, and every layer computes dense attention over them. Qwen4-35B-A3B breaks that coupling by repeating a 4-layer block ten times: three **Gated DeltaNet** layers followed by one **Qwen Sparse Attention (QSA)** layer, each paired with a 256-expert MoE block.[^arch]
 
-[Figure 1](#figure-1) traces a token's path through this hybrid stack, including the Layer-2 N-gram lookup that expands factual memory without widening the active FFN compute path.[^arch][^ngram]
+[Figure 2](#figure-2) traces a token's path through this hybrid stack, including the Layer-2 N-gram lookup that expands factual memory without widening the active FFN compute path.[^arch][^ngram]
+
+As shown in [Figure 1](#figure-1), the core architectural pieces fit together in one end-to-end flow.[^figure]
+
+<FocusCanvas size="wide" label="Qwen4-35B-A3B hybrid attention and off-GPU N-gram memory architecture">
+<SourceFigure id="figure-1" src="/figures/model-studies/qwen4/architecture.png" alt="Qwen4-35B-A3B diagram showing native multimodal input, host-RAM/SSD-offloadable 20.5B Layer-2 N-gram PLE table, 40-layer backbone of 3x Gated DeltaNet plus 1x QSA sparse attention and 256-expert MoE with 4-branch gated residuals, and 2B MTP head with reasoning effort controls" minWidth={560}>
+<div slot="image">
+
+![Qwen4-35B-A3B hybrid attention and off-GPU N-gram memory architecture](/figures/model-studies/qwen4/architecture.png)
+
+</div>
+
+**Figure 1.** Architecture overview of Qwen4-35B-A3B, pairing 3:1 Gated DeltaNet and QSA sparse attention with an offloadable 20.5B Layer-2 N-gram table and MTP head. Original visual synthesis from public specifications.[^figure]
+</SourceFigure>
+</FocusCanvas>
 
 <FocusCanvas size="wide" label="Qwen4-35B-A3B layer architecture: Layer-2 offloadable N-gram lookup feeding 10 repeating blocks of 3 Gated DeltaNet layers and 1 QSA sparse attention layer, each with 256-expert MoE.">
-<ModelFlow id="figure-1" title="Qwen4-35B-A3B: one token through the hybrid 40-layer stack" lanesJson='[{"label":"Host-offloadable memory path","note":"Deterministic bigram and trigram addresses allow the ~20.5B N-gram table to live in host RAM or SSD and prefetch asynchronously while Layer 1 runs.","steps":[{"label":"Token & vision input","detail":"Native text, image, and video tokens enter the 2,048-dim hidden stream"},{"label":"Async N-gram prefetch","detail":"Deterministic local bigram/trigram hashes index ~10M rows in host RAM or SSD"},{"label":"Layer 2 injection","detail":"Looked-up N-gram vectors merge into the 4-branch gated residual stream","accent":true}]},{"label":"Repeating 4-layer decoder block (10 cycles = 40 layers)","note":"Three linear-attention layers carry fixed-size recurrent state before each sparse attention layer performs indexed long-range retrieval.","steps":[{"label":"3x Gated DeltaNet + MoE","detail":"32 V heads, 16 QK heads (dim 128); fixed-size state update + 256-expert MoE (top-8 + 1 shared)"},{"label":"1x QSA Sparse + MoE","detail":"16 Q heads, 2 KV heads (dim 256); MQA indexer selects up to 512 four-token blocks + MoE","accent":true},{"label":"Gated 4-branch residual","detail":"Dynamic rank-256 bottleneck gates mix four parallel residual branches across depth"}]}]' footer="Layer pattern, head dimensions, and Layer-2 N-gram offload design follow public Qwen4-35B-A3B documentation and serving notes.">
+<ModelFlow id="figure-2" title="Qwen4-35B-A3B: one token through the hybrid 40-layer stack" lanesJson='[{"label":"Host-offloadable memory path","note":"Deterministic bigram and trigram addresses allow the ~20.5B N-gram table to live in host RAM or SSD and prefetch asynchronously while Layer 1 runs.","steps":[{"label":"Token & vision input","detail":"Native text, image, and video tokens enter the 2,048-dim hidden stream"},{"label":"Async N-gram prefetch","detail":"Deterministic local bigram/trigram hashes index ~10M rows in host RAM or SSD"},{"label":"Layer 2 injection","detail":"Looked-up N-gram vectors merge into the 4-branch gated residual stream","accent":true}]},{"label":"Repeating 4-layer decoder block (10 cycles = 40 layers)","note":"Three linear-attention layers carry fixed-size recurrent state before each sparse attention layer performs indexed long-range retrieval.","steps":[{"label":"3x Gated DeltaNet + MoE","detail":"32 V heads, 16 QK heads (dim 128); fixed-size state update + 256-expert MoE (top-8 + 1 shared)"},{"label":"1x QSA Sparse + MoE","detail":"16 Q heads, 2 KV heads (dim 256); MQA indexer selects up to 512 four-token blocks + MoE","accent":true},{"label":"Gated 4-branch residual","detail":"Dynamic rank-256 bottleneck gates mix four parallel residual branches across depth"}]}]' footer="Layer pattern, head dimensions, and Layer-2 N-gram offload design follow public Qwen4-35B-A3B documentation and serving notes.">
 
-**Figure 1.** Hybrid 40-layer structure and Layer-2 N-gram lookup path in Qwen4-35B-A3B. Original synthesis from public release documentation.[^card][^arch][^ngram]
+**Figure 2.** Hybrid 40-layer structure and Layer-2 N-gram lookup path in Qwen4-35B-A3B. Original synthesis from public release documentation.[^card][^arch][^ngram]
 
 </ModelFlow>
 </FocusCanvas>
@@ -77,12 +92,12 @@ The ~20.5B-parameter Per-Layer N-gram Embedding (PLE) table stores roughly 10 mi
 
 ## Serving, MTP decoding, and reasoning effort
 
-Qwen4-35B-A3B shipped with day-0 integration across Hugging Face Transformers, vLLM, SGLang, llama.cpp, and MLX.[^card][^serving] Two serving features shape real-world latency and accuracy, summarized in [Figure 2](#figure-2):
+Qwen4-35B-A3B shipped with day-0 integration across Hugging Face Transformers, vLLM, SGLang, llama.cpp, and MLX.[^card][^serving] Two serving features shape real-world latency and accuracy, summarized in [Figure 3](#figure-3):
 
 <FocusCanvas size="wide" label="Qwen4-35B-A3B inference control flow: reasoning_effort routing, QSA block-index lookup, and 2B Multi-Token Prediction speculative decoding.">
-<ModelFlow id="figure-2" title="Qwen4-35B-A3B: serving loop and reasoning effort controls" lanesJson='[{"label":"Inference and test-time compute loop","note":"Request-level reasoning_effort controls thinking depth while the bundled 2B MTP head drafts candidate tokens for single-pass verification.","steps":[{"label":"1. Effort policy","detail":"reasoning_effort set to xhigh, high (default), low, or off before decoding"},{"label":"2. Hybrid prefill & decode","detail":"30 DeltaNet layers update fixed states; 10 QSA layers fetch top-512 key blocks","accent":true},{"label":"3. MTP speculative draft","detail":"~2B Multi-Token Prediction head proposes multiple future tokens verified in parallel"}]}]' footer="Reasoning effort levels and MTP module specifications follow the Qwen4-35B-A3B model card and vLLM integration notes.">
+<ModelFlow id="figure-3" title="Qwen4-35B-A3B: serving loop and reasoning effort controls" lanesJson='[{"label":"Inference and test-time compute loop","note":"Request-level reasoning_effort controls thinking depth while the bundled 2B MTP head drafts candidate tokens for single-pass verification.","steps":[{"label":"1. Effort policy","detail":"reasoning_effort set to xhigh, high (default), low, or off before decoding"},{"label":"2. Hybrid prefill & decode","detail":"30 DeltaNet layers update fixed states; 10 QSA layers fetch top-512 key blocks","accent":true},{"label":"3. MTP speculative draft","detail":"~2B Multi-Token Prediction head proposes multiple future tokens verified in parallel"}]}]' footer="Reasoning effort levels and MTP module specifications follow the Qwen4-35B-A3B model card and vLLM integration notes.">
 
-**Figure 2.** Test-time compute selection and MTP-assisted decoding in Qwen4-35B-A3B. Original synthesis from model card and serving notes.[^card][^serving]
+**Figure 3.** Test-time compute selection and MTP-assisted decoding in Qwen4-35B-A3B. Original synthesis from model card and serving notes.[^card][^serving]
 
 </ModelFlow>
 </FocusCanvas>
@@ -116,3 +131,4 @@ The transferable lesson is architectural specialization by memory timescale: kee
 [^ngram]: Technical coverage of Qwen4-35B-A3B Per-Layer N-gram Embedding (PLE) table (~20.5B parameters, ~10M bigram/trigram rows at Layer 2) and asynchronous host RAM/SSD prefetching. [Qwen4-35B-A3B documentation](https://github.com/QwenLM/Qwen4).
 [^serving]: Qwen Team and vLLM integration notes. [Qwen/Qwen4-35B-A3B serving configuration](https://huggingface.co/Qwen/Qwen4-35B-A3B): ~2B MTP speculative head, `reasoning_effort` levels (`xhigh`, `high`, `low`, `off`), and day-0 Transformers/vLLM/SGLang/llama.cpp/MLX support.
 [^eval]: Model card and release benchmark reports for `Qwen/Qwen4-35B-A3B` (GPQA Diamond 86.9%, MMMU-Pro 76.0%, DeepSWE v1.1 61.8%, Terminal-Bench 4.1 21.2%). [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B).
+[^figure]: [Figure provenance](/figures/model-studies/qwen4/SOURCES.md). Original AI-generated architectural synthesis created for Latent Light from cited public specifications.

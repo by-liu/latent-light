@@ -107,8 +107,8 @@ test('Model Deep Dives groups related generations by family and keeps single stu
     MiniMax:['minimax-01','minimax-m1','minimax-m2','minimax-m3'],
     Llama:['llama','llama-3'], Mistral:['mistral-7b','mixtral','mistral-large-4'],
     DeepSeek:['deepseek-v2','deepseek-v3','deepseek-r1','deepseek-v4','deepseek-v4-1-flash'],
-    Qwen:['qwen2-5','qwen2-5-1m','qwen3','qwen3-8-flash-next','qwen4','qwen2-vl','qwen2-5-vl','qwen3-vl'],
-    Kimi:['kimi-k2','kimi-k3','kimi-linear'],
+    Qwen:['qwen2-vl','qwen2-5','qwen2-5-1m','qwen2-5-vl','qwen3','qwen3-vl','qwen3-8-flash-next','qwen4'],
+    Kimi:['kimi-k2','kimi-linear','kimi-k3'],
     Mamba:['mamba','mamba-3'],
   };
   const links = items.elements.flatMap(item => {

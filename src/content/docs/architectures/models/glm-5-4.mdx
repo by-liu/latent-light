@@ -5,6 +5,7 @@ lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
 import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://z.ai/blog/glm-5.4" modelHref="https://huggingface.co/zai-org/GLM-5.2" modelName="zai-org/GLM-5.2" />
@@ -52,12 +53,26 @@ Z.ai observed that adjacent transformer layers select heavily overlapping sets o
 
 Cutting indexer executions by 4x (75% fewer indexer passes) drops per-token attention FLOPs sharply at 1M context without discarding exact attention over the selected keys and values. Main sparse attention still runs independently in every layer using each layer's own queries, keys, and values.[^glm52-blog]
 
-GLM-5.2 also upgrades its **Multi-Token Prediction (MTP)** module for faster speculative decoding. It applies an adapted IndexShare path directly to the MTP draft layer and pairs it with **KVShare** cache alignment to reduce discrepancies between training and inference. Z.ai reports that these changes boost speculative decoding acceptance length by up to **20%** compared with GLM-5.1. [Figure 1](#figure-1) traces both the 4-layer IndexShare block and the aligned MTP draft path.[^glm52-blog][^glm52-card]
+GLM-5.2 also upgrades its **Multi-Token Prediction (MTP)** module for faster speculative decoding. It applies an adapted IndexShare path directly to the MTP draft layer and pairs it with **KVShare** cache alignment to reduce discrepancies between training and inference. Z.ai reports that these changes boost speculative decoding acceptance length by up to **20%** compared with GLM-5.1. [Figure 2](#figure-2) traces both the 4-layer IndexShare block and the aligned MTP draft path.[^glm52-blog][^glm52-card]
+
+As shown in [Figure 1](#figure-1), the core architectural pieces fit together in one end-to-end flow.[^figure]
+
+<FocusCanvas size="wide" label="GLM-5.2 IndexShare and GLM-5.4 Loop Transformer architecture comparison">
+<SourceFigure id="figure-1" src="/figures/model-studies/glm-5-4/architecture.png" alt="Two-panel schematic comparing GLM-5.2 shared IndexShare sparse indexer across four DSA layers with MTP+KVShare against GLM-5.4 28-layer two-pass Loop Transformer with Gated Progressive Updates" minWidth={560}>
+<div slot="image">
+
+![GLM-5.2 IndexShare and GLM-5.4 Loop Transformer architecture comparison](/figures/model-studies/glm-5-4/architecture.png)
+
+</div>
+
+**Figure 1.** Two structural upgrades on the 753B GLM-5 backbone: shared IndexShare sparse indexing in open-weight GLM-5.2 (left) and two-pass Gated Progressive looping in GLM-5.4 (right). Original visual synthesis from public documentation.[^figure]
+</SourceFigure>
+</FocusCanvas>
 
 <FocusCanvas size="wide" label="GLM-5.2 IndexShare 4-layer sparse attention group and MTP plus KVShare speculative draft path">
-<ModelFlow id="figure-1" title="How GLM-5.2 scales to 1M context and speeds up speculative drafting" lanesJson='[{"label":"IndexShare 4-layer attention block","note":"Adjacent layers overlap heavily in selected history; sharing one indexer every 4 layers cuts indexer passes by 75 percent.","steps":[{"label":"Layer i: DSA indexer","detail":"Scores 1M history and picks top-k token indices","accent":true},{"label":"Layer i: Sparse MLA","detail":"Attends over selected keys and values"},{"label":"Layers i+1 to i+3","detail":"Reuse Layer i indices directly; skip redundant indexer pass","accent":true},{"label":"MoE FFN (256 experts)","detail":"Routes top 8 experts plus 1 shared expert per layer"}]},{"label":"Upgraded MTP speculative path","note":"Aligned sparse indexing and KV cache handling lift acceptance length up to 20 percent over GLM-5.1.","steps":[{"label":"Hidden state + KVShare","detail":"Aligns draft cache state between training and serving"},{"label":"IndexShare MTP draft","detail":"Applies shared sparse indices to multi-token draft head","accent":true},{"label":"Target verification","detail":"Main backbone verifies drafted tokens in parallel"}]}]' footer="Reflects Z.ai GLM-5.2 technical blog and zai-org/GLM-5.2 MIT open-weight configuration.">
+<ModelFlow id="figure-2" title="How GLM-5.2 scales to 1M context and speeds up speculative drafting" lanesJson='[{"label":"IndexShare 4-layer attention block","note":"Adjacent layers overlap heavily in selected history; sharing one indexer every 4 layers cuts indexer passes by 75 percent.","steps":[{"label":"Layer i: DSA indexer","detail":"Scores 1M history and picks top-k token indices","accent":true},{"label":"Layer i: Sparse MLA","detail":"Attends over selected keys and values"},{"label":"Layers i+1 to i+3","detail":"Reuse Layer i indices directly; skip redundant indexer pass","accent":true},{"label":"MoE FFN (256 experts)","detail":"Routes top 8 experts plus 1 shared expert per layer"}]},{"label":"Upgraded MTP speculative path","note":"Aligned sparse indexing and KV cache handling lift acceptance length up to 20 percent over GLM-5.1.","steps":[{"label":"Hidden state + KVShare","detail":"Aligns draft cache state between training and serving"},{"label":"IndexShare MTP draft","detail":"Applies shared sparse indices to multi-token draft head","accent":true},{"label":"Target verification","detail":"Main backbone verifies drafted tokens in parallel"}]}]' footer="Reflects Z.ai GLM-5.2 technical blog and zai-org/GLM-5.2 MIT open-weight configuration.">
 
-**Figure 1.** IndexShare four-layer index reuse and aligned MTP speculative drafting in GLM-5.2. Original diagram synthesized from Z.ai's technical release notes and model card.[^glm52-blog][^glm52-card]
+**Figure 2.** IndexShare four-layer index reuse and aligned MTP speculative drafting in GLM-5.2. Original diagram synthesized from Z.ai's technical release notes and model card.[^glm52-blog][^glm52-card]
 
 </ModelFlow>
 </FocusCanvas>
@@ -72,12 +87,12 @@ Converting a pretrained stack into a loop introduces an immediate stability haza
 
 <MathExpression display number="2" tex="\tilde{H}^{(t)} = (1 - g_t) \odot H^{(t-1)} + g_t \odot F\!\left(H^{(t-1)}\right), \qquad t \in \{1, 2\}" />
 
-Z.ai reports that these per-token gates naturally learn a functional division of labor across iterations. On **pass 1** (<MathExpression tex="t = 1" />), the gate stays conservative so the model can assemble global context without destabilizing activation scales. On **pass 2** (<MathExpression tex="t = 2" />), the gate opens wider to write full iterative refinements into the residual stream. On harder tokens, the gate dynamically writes more aggressively on pass 1 so complex reasoning steps extract more work from both passes. [Figure 2](#figure-2) illustrates the 106-pass unrolled loop and how the gates regulate residual updates.[^glm54-blog]
+Z.ai reports that these per-token gates naturally learn a functional division of labor across iterations. On **pass 1** (<MathExpression tex="t = 1" />), the gate stays conservative so the model can assemble global context without destabilizing activation scales. On **pass 2** (<MathExpression tex="t = 2" />), the gate opens wider to write full iterative refinements into the residual stream. On harder tokens, the gate dynamically writes more aggressively on pass 1 so complex reasoning steps extract more work from both passes. [Figure 3](#figure-3) illustrates the 106-pass unrolled loop and how the gates regulate residual updates.[^glm54-blog]
 
 <FocusCanvas size="wide" label="GLM-5.4 Loop Transformer 106-pass execution and Gated Progressive Updates across pass 1 and pass 2">
-<ModelFlow id="figure-2" title="How GLM-5.4 loops 28 pretrained layers without blowing up activation norms" lanesJson='[{"label":"Unrolled Loop Transformer (106 effective passes)","note":"78 physical layers stored in memory; middle 28 layers execute twice with shared weights.","steps":[{"label":"Entry (26 layers)","detail":"Single pass builds initial token and multimodal state"},{"label":"Loop pass 1 (28 layers)","detail":"Conservative gate g1 gathers global context safely","accent":true},{"label":"Loop pass 2 (28 layers)","detail":"Wider gate g2 writes full iterative refinements","accent":true},{"label":"Exit (24 layers)","detail":"Single pass maps stabilized state to output logits"}]},{"label":"Gated Progressive Update behavior","note":"Independent per-token gates adapt step size to token difficulty.","steps":[{"label":"Easy tokens","detail":"Small pass-1 write; preserves pretrained norm scale"},{"label":"Hard tokens","detail":"Larger pass-1 gate write; deeper refinement across both passes","accent":true}]}]' footer="Based on Z.ai GLM-5.4 technical announcement (November 23, 2026); checkpoint weights are not yet publicly released.">
+<ModelFlow id="figure-3" title="How GLM-5.4 loops 28 pretrained layers without blowing up activation norms" lanesJson='[{"label":"Unrolled Loop Transformer (106 effective passes)","note":"78 physical layers stored in memory; middle 28 layers execute twice with shared weights.","steps":[{"label":"Entry (26 layers)","detail":"Single pass builds initial token and multimodal state"},{"label":"Loop pass 1 (28 layers)","detail":"Conservative gate g1 gathers global context safely","accent":true},{"label":"Loop pass 2 (28 layers)","detail":"Wider gate g2 writes full iterative refinements","accent":true},{"label":"Exit (24 layers)","detail":"Single pass maps stabilized state to output logits"}]},{"label":"Gated Progressive Update behavior","note":"Independent per-token gates adapt step size to token difficulty.","steps":[{"label":"Easy tokens","detail":"Small pass-1 write; preserves pretrained norm scale"},{"label":"Hard tokens","detail":"Larger pass-1 gate write; deeper refinement across both passes","accent":true}]}]' footer="Based on Z.ai GLM-5.4 technical announcement (November 23, 2026); checkpoint weights are not yet publicly released.">
 
-**Figure 2.** Two-pass Loop Transformer topology and Gated Progressive Update behavior in GLM-5.4. Original explanatory diagram synthesized from Z.ai's technical blog.[^glm54-blog]
+**Figure 3.** Two-pass Loop Transformer topology and Gated Progressive Update behavior in GLM-5.4. Original explanatory diagram synthesized from Z.ai's technical blog.[^glm54-blog]
 
 </ModelFlow>
 </FocusCanvas>
@@ -92,3 +107,4 @@ Together with [Inkling 2](/architectures/models/inkling-2/), which applies a 3-p
 [^glm52-card]: Z.ai (Zhipu AI). [zai-org/GLM-5.2 model card and configuration](https://huggingface.co/zai-org/GLM-5.2), MIT license. Documents the ~753.3B tensor count (~744B base / ~40B active), 78 layers, hidden size 6,144, 256 routed experts (top 8) plus 1 shared expert, and 1,048,576 context length.
 [^glm54-blog]: Z.ai (Zhipu AI). [GLM-5.4 technical blog](https://z.ai/blog/glm-5.4), November 23, 2026. Documents the Loop Transformer converting 28 middle layers into 2 passes (106 effective passes), Gated Progressive Updates, and multimodal generalized coding; weights not yet released.
 [^glm51-53]: Z.ai (Zhipu AI). [GLM-5.1 and GLM-5.3 release lineage](https://z.ai/), April and August 2026. Covers GLM-5.1 long-horizon agent reliability on the 744B/40B 200K backbone and GLM-5.3 RL post-training scaling on the GLM-5.2 base.
+[^figure]: [Figure provenance](/figures/model-studies/glm-5-4/SOURCES.md). Original AI-generated architectural synthesis created for Latent Light from cited public specifications.

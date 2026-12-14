@@ -5,6 +5,7 @@ lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
 import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://mistral.ai/news/" modelHref="https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B" modelName="mistralai/Mistral-Large-4-1T-A52B" />
@@ -39,12 +40,26 @@ Study scope: the open-weight release **Mistral-Large-4-1T-A52B** (previewed on M
 
 ## Dual sparsity across context and parameters
 
-Scaling a dense transformer to a trillion parameters and a million-token context hits two separate walls: feed-forward compute grows linearly with total parameter count, and attention compute and KV cache bandwidth grow with prompt length. Mistral Large 4 addresses both walls at once, as traced in [Figure 1](#figure-1).[^arch]
+Scaling a dense transformer to a trillion parameters and a million-token context hits two separate walls: feed-forward compute grows linearly with total parameter count, and attention compute and KV cache bandwidth grow with prompt length. Mistral Large 4 addresses both walls at once, as traced in [Figure 2](#figure-2).[^arch]
+
+As shown in [Figure 1](#figure-1), the core architectural pieces fit together in one end-to-end flow.[^figure]
+
+<FocusCanvas size="wide" label="Mistral Large 4 1T sparse MoE and embedded DSpark drafter architecture">
+<SourceFigure id="figure-1" src="/figures/model-studies/mistral-large-4/architecture.png" alt="Mistral Large 4 diagram showing 160+ language text tokens and 1.6B Pixtral ViT feeding a 72-layer 1.05T MoE decoder with MLA plus DSA sparse indexer and 128 routed experts (top-4 plus 1 shared), paired with an embedded DSpark dense MLA draft head and FP8/NVFP4 serving formats" minWidth={560}>
+<div slot="image">
+
+![Mistral Large 4 1T sparse MoE and embedded DSpark drafter architecture](/figures/model-studies/mistral-large-4/architecture.png)
+
+</div>
+
+**Figure 1.** Architecture overview of Mistral Large 4: dual sparsity (DSA attention + 128-expert MoE), Pixtral ViT, and the embedded DSpark speculative draft head. Original visual synthesis from public specifications.[^figure]
+</SourceFigure>
+</FocusCanvas>
 
 <FocusCanvas size="wide" label="Mistral Large 4 multimodal intake, dual-sparsity 72-layer backbone, and embedded DSpark speculative draft head">
-<ModelFlow id="figure-1" title="Mistral Large 4: dual sparsity from multimodal intake to DSpark decoding" lanesJson='[{"label":"Multimodal and dual-sparsity forward path","note":"Each token passes through sparse context selection in attention and sparse expert selection in the feed-forward block before reaching the target head and embedded draft head.","steps":[{"label":"1. Multimodal intake","detail":"Text tokenizer across 160+ languages plus 1.6B Pixtral-style vision encoder for variable image resolutions"},{"label":"2. MLA + DSA sparse attention","detail":"Compressed KV cache via MLA with a DSA indexer selecting up to 2,048 key positions per query across 1M context","accent":true},{"label":"3. Granular MoE FFN","detail":"72-layer backbone routing each token to 4 of 128 routed experts plus 1 always-active shared expert"},{"label":"4. Target + DSpark head","detail":"Main output logits paired with embedded dense MLA draft layers for speculative multi-token decoding"}]}]' footer="Synthesized from Mistral Large 4 public model card and serving documentation; exact internal layer widths and routing hyperparameters remain undisclosed.">
+<ModelFlow id="figure-2" title="Mistral Large 4: dual sparsity from multimodal intake to DSpark decoding" lanesJson='[{"label":"Multimodal and dual-sparsity forward path","note":"Each token passes through sparse context selection in attention and sparse expert selection in the feed-forward block before reaching the target head and embedded draft head.","steps":[{"label":"1. Multimodal intake","detail":"Text tokenizer across 160+ languages plus 1.6B Pixtral-style vision encoder for variable image resolutions"},{"label":"2. MLA + DSA sparse attention","detail":"Compressed KV cache via MLA with a DSA indexer selecting up to 2,048 key positions per query across 1M context","accent":true},{"label":"3. Granular MoE FFN","detail":"72-layer backbone routing each token to 4 of 128 routed experts plus 1 always-active shared expert"},{"label":"4. Target + DSpark head","detail":"Main output logits paired with embedded dense MLA draft layers for speculative multi-token decoding"}]}]' footer="Synthesized from Mistral Large 4 public model card and serving documentation; exact internal layer widths and routing hyperparameters remain undisclosed.">
 
-**Figure 1.** Dual sparsity and embedded speculative decoding in Mistral Large 4. Original synthesis from public release documentation.[^card][^arch]
+**Figure 2.** Dual sparsity and embedded speculative decoding in Mistral Large 4. Original synthesis from public release documentation.[^card][^arch]
 
 </ModelFlow>
 </FocusCanvas>
@@ -65,12 +80,12 @@ For test-time compute, the checkpoint unifies direct instruction following and e
 
 ## Checkpoints, Blackwell NVFP4, and licensing
 
-A 1.05T model forces deployment teams to think immediately about memory capacity and interconnect bandwidth. Mistral AI published two primary official formats on Hugging Face alongside community GGUF builds, and [Figure 2](#figure-2) outlines how those formats map onto serving runtimes and licensing boundaries.[^serving][^license]
+A 1.05T model forces deployment teams to think immediately about memory capacity and interconnect bandwidth. Mistral AI published two primary official formats on Hugging Face alongside community GGUF builds, and [Figure 3](#figure-3) outlines how those formats map onto serving runtimes and licensing boundaries.[^serving][^license]
 
 <FocusCanvas size="wide" label="Mistral Large 4 checkpoint formats, Blackwell NVFP4 serving stack, and licensing boundary">
-<ModelFlow id="figure-2" title="From official checkpoints to production serving and license scope" lanesJson='[{"label":"Serving and governance pipeline","note":"Weight format selection determines cluster size, while the Mistral Ecosystem Open-Weight License distinguishes self-hosted internal use from commercial MaaS APIs.","steps":[{"label":"1. Checkpoint format","detail":"Official FP8 (~1.06 TB) for general multi-node clusters or NVFP4 (~610 GB) for native 4-bit NVIDIA Blackwell hardware","accent":true},{"label":"2. Runtime engine","detail":"vLLM or SGLang executing MLA + DSA sparse attention and embedded DSpark speculative drafting"},{"label":"3. Request controls","detail":"Caller selects low, medium, or high reasoning effort with native tool calling and strict JSON schemas"},{"label":"4. License boundary","detail":"Research, modification, and internal deployment permitted; managed Model-as-a-Service requires a commercial agreement"}]}]' footer="Reflects October 29, 2026 open-weight release artifacts and license terms; runtime throughput depends on hardware topology and batch size.">
+<ModelFlow id="figure-3" title="From official checkpoints to production serving and license scope" lanesJson='[{"label":"Serving and governance pipeline","note":"Weight format selection determines cluster size, while the Mistral Ecosystem Open-Weight License distinguishes self-hosted internal use from commercial MaaS APIs.","steps":[{"label":"1. Checkpoint format","detail":"Official FP8 (~1.06 TB) for general multi-node clusters or NVFP4 (~610 GB) for native 4-bit NVIDIA Blackwell hardware","accent":true},{"label":"2. Runtime engine","detail":"vLLM or SGLang executing MLA + DSA sparse attention and embedded DSpark speculative drafting"},{"label":"3. Request controls","detail":"Caller selects low, medium, or high reasoning effort with native tool calling and strict JSON schemas"},{"label":"4. License boundary","detail":"Research, modification, and internal deployment permitted; managed Model-as-a-Service requires a commercial agreement"}]}]' footer="Reflects October 29, 2026 open-weight release artifacts and license terms; runtime throughput depends on hardware topology and batch size.">
 
-**Figure 2.** Deployment formats, runtime controls, and licensing boundaries for Mistral Large 4. Original synthesis from release and serving documentation.[^serving][^license]
+**Figure 3.** Deployment formats, runtime controls, and licensing boundaries for Mistral Large 4. Original synthesis from release and serving documentation.[^serving][^license]
 
 </ModelFlow>
 </FocusCanvas>
@@ -92,3 +107,4 @@ The transferable lesson is architectural convergence around serving economics. A
 [^arch]: Public architectural notes and Hugging Face ecosystem documentation for [Mistral-Large-4-1T-A52B](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B), describing MLA KV compression, the DSA sparse indexer (up to 2,048 key positions per query), YaRN-scaled RoPE, and the embedded DSpark dense MLA draft head.
 [^serving]: Mistral AI and serving runtime documentation for [Mistral-Large-4-1T-A52B](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B), covering official FP8 (~1.06 TB) and Blackwell-targeted NVFP4 (~610 GB) checkpoints with vLLM and SGLang integration.
 [^license]: Mistral AI. Mistral Ecosystem Open-Weight License terms distributed with [mistralai/Mistral-Large-4-1T-A52B](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B), permitting research, modification, and internal deployment while requiring a commercial agreement for managed MaaS hosting.
+[^figure]: [Figure provenance](/figures/model-studies/mistral-large-4/SOURCES.md). Original AI-generated architectural synthesis created for Latent Light from cited public specifications.

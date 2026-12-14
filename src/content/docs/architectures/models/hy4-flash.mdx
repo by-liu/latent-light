@@ -5,6 +5,7 @@ lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
 import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://github.com/Tencent-Hunyuan/Hy4-flash" modelHref="https://huggingface.co/tencent/Hy4-flash" modelName="tencent/Hy4-flash" />
@@ -37,12 +38,26 @@ Study scope: the open-weight **tencent/Hy4-flash** release (Tencent Hy License, 
 
 Hy4 Flash (`HYV4FlashForConditionalGeneration`) processes text and images natively by pairing a SigLIP2-derived 0.43B vision encoder and MLP projector with interleaved **MRoPE** (Multimodal Rotary Position Embedding) across a 42-layer decoder.[^arch] Instead of a single residual stream, the backbone widens the residual path into four parallel streams governed by **iHC (Identity Hyper-Connections)** to stabilize deep gradient flow and cross-layer feature mixing.[^arch]
 
-[Figure 1](#figure-1) maps how tokens move through the 42-layer backbone, showing where Engram N-gram lookups, IndexPool sparse attention, sliding-window attention, and LatentMoE blocks sit.[^arch]
+[Figure 2](#figure-2) maps how tokens move through the 42-layer backbone, showing where Engram N-gram lookups, IndexPool sparse attention, sliding-window attention, and LatentMoE blocks sit.[^arch]
+
+As shown in [Figure 1](#figure-1), the core architectural pieces fit together in one end-to-end flow.[^figure]
+
+<FocusCanvas size="wide" label="Tencent Hy4 Flash Engram memory, LatentMoE, and DFly2 drafter architecture">
+<SourceFigure id="figure-1" src="/figures/model-studies/hy4-flash/architecture.png" alt="Tencent Hy4 Flash diagram showing Text and SigLIP2 ViT input, 63.5B Engram N-gram table injected at layers 1, 11, 21, and 31 into a 42-layer backbone with MLA plus 1:3 IndexPool Sparse/SWA, 512-expert LatentMoE, 4-stream iHC residuals, and 5-layer DFly2 speculative drafter" minWidth={560}>
+<div slot="image">
+
+![Tencent Hy4 Flash Engram memory, LatentMoE, and DFly2 drafter architecture](/figures/model-studies/hy4-flash/architecture.png)
+
+</div>
+
+**Figure 1.** Architecture overview of Tencent Hy4 Flash, combining a 63.5B Engram N-gram table, 512-expert LatentMoE, MLA with IndexPool Sparse/SWA, 4-stream iHC residuals, and the DFly2 drafter. Original visual synthesis from public specifications.[^figure]
+</SourceFigure>
+</FocusCanvas>
 
 <FocusCanvas size="wide" label="Hy4 Flash 42-layer architecture: SigLIP2 ViT and interleaved MRoPE feeding 4-stream iHC residuals, Engram N-gram lookups at layers 1, 11, 21, and 31, hybrid IndexPool Sparse and SWA MLA layers, and 41 LatentMoE layers.">
-<ModelFlow id="figure-1" title="Hy4 Flash: multimodal backbone, Engram memory, and 1:3 hybrid attention" lanesJson='[{"label":"Input & conditional memory","note":"Static bigram and trigram hash tables inject factual patterns at four backbone depths at O(1) compute per token.","steps":[{"label":"Text + SigLIP2 ViT","detail":"120,832 vocab + 0.43B vision encoder (MLP projector) with interleaved MRoPE"},{"label":"Engram N-gram lookup","detail":"63.5B table; 8 hash heads per N-gram order injected at layers 1, 11, 21, and 31","accent":true},{"label":"4-stream iHC highway","detail":"Identity Hyper-Connections route signals across 4 parallel residual streams (dim 3,072)"}]},{"label":"42-layer decoder schedule (1 dense + 41 LatentMoE)","note":"Two opening sparse layers precede ten cycles of three local SWA layers and one global IndexPool sparse layer.","steps":[{"label":"2x IndexPool Sparse MLA","detail":"Layers 1-2: MLA (kv_lora_rank 512) + compressed indexer selecting up to 2,048 keys"},{"label":"10x (3 SWA → 1 Sparse)","detail":"30 local SWA layers (512-token window) interleaved 3:1 with 10 global sparse layers","accent":true},{"label":"LatentMoE FFN (41 layers)","detail":"512 routed experts (top-16) + 1 shared expert operating in a 1,536-dim latent space"}]}]' footer="Layer pattern, Engram depths, and LatentMoE dimensions follow public tencent/Hy4-flash documentation and config summaries.">
+<ModelFlow id="figure-2" title="Hy4 Flash: multimodal backbone, Engram memory, and 1:3 hybrid attention" lanesJson='[{"label":"Input & conditional memory","note":"Static bigram and trigram hash tables inject factual patterns at four backbone depths at O(1) compute per token.","steps":[{"label":"Text + SigLIP2 ViT","detail":"120,832 vocab + 0.43B vision encoder (MLP projector) with interleaved MRoPE"},{"label":"Engram N-gram lookup","detail":"63.5B table; 8 hash heads per N-gram order injected at layers 1, 11, 21, and 31","accent":true},{"label":"4-stream iHC highway","detail":"Identity Hyper-Connections route signals across 4 parallel residual streams (dim 3,072)"}]},{"label":"42-layer decoder schedule (1 dense + 41 LatentMoE)","note":"Two opening sparse layers precede ten cycles of three local SWA layers and one global IndexPool sparse layer.","steps":[{"label":"2x IndexPool Sparse MLA","detail":"Layers 1-2: MLA (kv_lora_rank 512) + compressed indexer selecting up to 2,048 keys"},{"label":"10x (3 SWA → 1 Sparse)","detail":"30 local SWA layers (512-token window) interleaved 3:1 with 10 global sparse layers","accent":true},{"label":"LatentMoE FFN (41 layers)","detail":"512 routed experts (top-16) + 1 shared expert operating in a 1,536-dim latent space"}]}]' footer="Layer pattern, Engram depths, and LatentMoE dimensions follow public tencent/Hy4-flash documentation and config summaries.">
 
-**Figure 1.** The 42-layer architecture of Hy4 Flash, combining Engram N-gram memory, 4-stream iHC residuals, 1:3 hybrid MLA, and LatentMoE. Original synthesis from public release docs.[^card][^arch]
+**Figure 2.** The 42-layer architecture of Hy4 Flash, combining Engram N-gram memory, 4-stream iHC residuals, 1:3 hybrid MLA, and LatentMoE. Original synthesis from public release docs.[^card][^arch]
 
 </ModelFlow>
 </FocusCanvas>
@@ -69,12 +84,12 @@ At 1,048,576 tokens, those 12 compressed latent caches require **12.0 GiB** befo
 
 Standard speculative decoding can slow down at long contexts when the draft model maintains its own growing KV cache. Hy4 Flash addresses this by bundling **DFly2**, a 5-layer, 0.85B-parameter internal drafter that reuses the target backbone's MLA KV cache and IndexPool sparse indices directly.[^card][^arch]
 
-[Figure 2](#figure-2) illustrates how DFly2 turns a 220B checkpoint into a high-speed serving engine (above 150 tokens/sec) on vLLM and SGLang without duplicating long-context KV state.[^card][^blog]
+[Figure 3](#figure-3) illustrates how DFly2 turns a 220B checkpoint into a high-speed serving engine (above 150 tokens/sec) on vLLM and SGLang without duplicating long-context KV state.[^card][^blog]
 
 <FocusCanvas size="wide" label="Hy4 Flash DFly2 speculative decoding loop reusing target MLA KV cache and IndexPool sparse indices.">
-<ModelFlow id="figure-2" title="DFly2: cache-sharing speculative decoding at 1M context" lanesJson='[{"label":"Shared-cache draft and verify loop","note":"DFly2 avoids maintaining an independent long-context KV cache by reading the target backbone KV latents and IndexPool selections.","steps":[{"label":"1. Target state & indices","detail":"42-layer Hy4 Flash backbone populates compressed MLA latents and IndexPool top-2,048 indices"},{"label":"2. DFly2 5-layer draft","detail":"0.85B drafter reuses target KV cache and sparse indices to propose multiple candidate tokens","accent":true},{"label":"3. Parallel verification","detail":"Target model verifies the drafted block in one forward pass, sustaining over 150 tok/s"}]}]' footer="DFly2 architecture and throughput claims follow Tencent Hunyuan release notes and Hugging Face documentation.">
+<ModelFlow id="figure-3" title="DFly2: cache-sharing speculative decoding at 1M context" lanesJson='[{"label":"Shared-cache draft and verify loop","note":"DFly2 avoids maintaining an independent long-context KV cache by reading the target backbone KV latents and IndexPool selections.","steps":[{"label":"1. Target state & indices","detail":"42-layer Hy4 Flash backbone populates compressed MLA latents and IndexPool top-2,048 indices"},{"label":"2. DFly2 5-layer draft","detail":"0.85B drafter reuses target KV cache and sparse indices to propose multiple candidate tokens","accent":true},{"label":"3. Parallel verification","detail":"Target model verifies the drafted block in one forward pass, sustaining over 150 tok/s"}]}]' footer="DFly2 architecture and throughput claims follow Tencent Hunyuan release notes and Hugging Face documentation.">
 
-**Figure 2.** Cache-sharing speculative decoding with the 5-layer DFly2 drafter in Hy4 Flash. Original synthesis from release documentation.[^card][^arch][^blog]
+**Figure 3.** Cache-sharing speculative decoding with the 5-layer DFly2 drafter in Hy4 Flash. Original synthesis from release documentation.[^card][^arch][^blog]
 
 </ModelFlow>
 </FocusCanvas>
@@ -103,3 +118,4 @@ The transferable architectural lesson is the convergence of **conditional N-gram
 [^card]: Tencent Hunyuan Team. [tencent/Hy4-flash model card](https://huggingface.co/tencent/Hy4-flash), inspected December 13, 2026. Covers parameter breakdown, 1M context, FP8 and base variants, DFly2 throughput, and Tencent Hy License.
 [^arch]: Tencent Hunyuan technical specifications and config summaries (`HYV4FlashForConditionalGeneration`): 42 layers (1 dense + 41 LatentMoE, 512 routed top-16 + 1 shared, latent dim 1,536), hidden size 3,072, vocab 120,832, 4-stream iHC, Engram at layers 1/11/21/31, MLA (`kv_lora_rank = 512`), 1:3 IndexPool Sparse / 512-token SWA, interleaved MRoPE, and 0.43B SigLIP2 ViT. [tencent/Hy4-flash](https://huggingface.co/tencent/Hy4-flash).
 [^blog]: Tencent Hunyuan Team. [Hy4 Flash technical blog](https://hunyuan.tencent.com), November 2026. Covers positioning for everyday productivity, WorkIndex (42.1 vs 39.7), blind user ratings, KV cache savings (1/6th of Hy4, 1/24th of Hy3), and hosted API pricing.
+[^figure]: [Figure provenance](/figures/model-studies/hy4-flash/SOURCES.md). Original AI-generated architectural synthesis created for Latent Light from cited public specifications.

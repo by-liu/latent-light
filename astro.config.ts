@@ -79,14 +79,14 @@ const nimbusConfig = defineNimbusConfig({
               { label: "DeepSeek-V4.1-Flash", link: "/architectures/models/deepseek-v4-1-flash/" },
             ] },
             { label: "Qwen", collapsed: true, items: [
+              { label: "Qwen2-VL", link: "/architectures/models/qwen2-vl/" },
               { label: "Qwen2.5", link: "/architectures/models/qwen2-5/" },
               { label: "Qwen2.5 1M", link: "/architectures/models/qwen2-5-1m/" },
+              { label: "Qwen2.5-VL", link: "/architectures/models/qwen2-5-vl/" },
               { label: "Qwen3", link: "/architectures/models/qwen3/" },
+              { label: "Qwen3-VL", link: "/architectures/models/qwen3-vl/" },
               { label: "Qwen3.8 Flash Next", link: "/architectures/models/qwen3-8-flash-next/" },
               { label: "Qwen4", link: "/architectures/models/qwen4/" },
-              { label: "Qwen2-VL", link: "/architectures/models/qwen2-vl/" },
-              { label: "Qwen2.5-VL", link: "/architectures/models/qwen2-5-vl/" },
-              { label: "Qwen3-VL", link: "/architectures/models/qwen3-vl/" },
             ] },
             { label: "GLM", collapsed: true, items: [
               { label: "GLM / GLM-130B", link: "/architectures/models/glm/" },
@@ -98,8 +98,8 @@ const nimbusConfig = defineNimbusConfig({
             ] },
             { label: "Kimi", collapsed: true, items: [
               { label: "Kimi K2", link: "/architectures/models/kimi-k2/" },
-              { label: "Kimi K3", link: "/architectures/models/kimi-k3/" },
               { label: "Kimi Linear", link: "/architectures/models/kimi-linear/" },
+              { label: "Kimi K3", link: "/architectures/models/kimi-k3/" },
             ] },
             { label: "MiniMax", collapsed: true, items: [
               { label: "MiniMax 01", link: "/architectures/models/minimax-01/" },

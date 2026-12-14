@@ -5,6 +5,7 @@ lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
 import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://ai.meta.com/blog/" modelHref="https://huggingface.co/meta-models/Muse-Spark-Open-816B-A42B" modelName="meta-models/Muse-Spark-Open-816B-A42B" />
@@ -44,12 +45,26 @@ Rather than abandoning open weights entirely, MSL re-entered the ecosystem in tw
 
 ## Muse Spark Open: 62-layer omni-modal MoE
 
-Muse Spark Open is built for long-horizon agentic work where a model must inspect repositories, screenshots, documents, audio notes, and video recordings inside a single 1M-token context window.[^spark-card] [Figure 1](#figure-1) traces how multimodal inputs move through its 62-layer hybrid backbone and sparse expert router.
+Muse Spark Open is built for long-horizon agentic work where a model must inspect repositories, screenshots, documents, audio notes, and video recordings inside a single 1M-token context window.[^spark-card] [Figure 2](#figure-2) traces how multimodal inputs move through its 62-layer hybrid backbone and sparse expert router.
+
+As shown in [Figure 1](#figure-1), the core architectural pieces fit together in one end-to-end flow.[^figure]
+
+<FocusCanvas size="wide" label="Meta Muse Spark Open (816B) and Muse Glimmer (30B) two-tier architecture">
+<SourceFigure id="figure-1" src="/figures/model-studies/muse-spark/architecture.png" alt="Two-panel diagram linking Meta Muse Spark Open (816B/42B omni-modal MoE with 1.8B perception encoder and 62 hybrid SWA/full layers) via distillation to Muse Glimmer (30B dense 52-layer local agent with frozen ViT-G/14)" minWidth={560}>
+<div slot="image">
+
+![Meta Muse Spark Open (816B) and Muse Glimmer (30B) two-tier architecture](/figures/model-studies/muse-spark/architecture.png)
+
+</div>
+
+**Figure 1.** Meta Muse two-tier architecture: frontier omni-modal Muse Spark Open (left) distilled into the single-GPU Apache-2.0 local agent Muse Glimmer (right). Original visual synthesis from public model cards.[^figure]
+</SourceFigure>
+</FocusCanvas>
 
 <FocusCanvas size="wide" label="Muse Spark Open omni-modal perception encoder, 62-layer hybrid attention, and top-8 of 256 MoE routing">
-<ModelFlow id="figure-1" title="Muse Spark Open (816B-A42B): omni-modal intake through sparse MoE" lanesJson='[{"label":"Omni-modal 62-layer execution path","note":"Hybrid sliding-window and full attention bounds long-context cost while top-8 expert routing keeps per-token compute at 42B parameters.","steps":[{"label":"1. Omni-modal intake","detail":"Text tokenizer plus 1.8B perception encoder ingesting images, audio, and video into a shared 1M-token stream"},{"label":"2. Hybrid 62-layer attention","detail":"Interleaved sliding-window and full-attention layers managing long-horizon state across codebases and media","accent":true},{"label":"3. Sparse MoE routing","detail":"256 experts per MoE layer with top-8 active per token, holding active compute at 42B of 816B total parameters"},{"label":"4. Reasoning and tool output","detail":"Configurable low, medium, high, and xhigh reasoning effort driving multi-file edits and sequential tool calls"}]}]' footer="Synthesized from the Muse-Spark-Open-816B-A42B model card and runtime documentation; exact sliding-window stride and hidden dimensions remain undisclosed.">
+<ModelFlow id="figure-2" title="Muse Spark Open (816B-A42B): omni-modal intake through sparse MoE" lanesJson='[{"label":"Omni-modal 62-layer execution path","note":"Hybrid sliding-window and full attention bounds long-context cost while top-8 expert routing keeps per-token compute at 42B parameters.","steps":[{"label":"1. Omni-modal intake","detail":"Text tokenizer plus 1.8B perception encoder ingesting images, audio, and video into a shared 1M-token stream"},{"label":"2. Hybrid 62-layer attention","detail":"Interleaved sliding-window and full-attention layers managing long-horizon state across codebases and media","accent":true},{"label":"3. Sparse MoE routing","detail":"256 experts per MoE layer with top-8 active per token, holding active compute at 42B of 816B total parameters"},{"label":"4. Reasoning and tool output","detail":"Configurable low, medium, high, and xhigh reasoning effort driving multi-file edits and sequential tool calls"}]}]' footer="Synthesized from the Muse-Spark-Open-816B-A42B model card and runtime documentation; exact sliding-window stride and hidden dimensions remain undisclosed.">
 
-**Figure 1.** Omni-modal intake, hybrid 62-layer attention, and sparse expert routing in Muse Spark Open. Original synthesis from public release documentation.[^spark-card][^spark-nvfp4]
+**Figure 2.** Omni-modal intake, hybrid 62-layer attention, and sparse expert routing in Muse Spark Open. Original synthesis from public release documentation.[^spark-card][^spark-nvfp4]
 
 </ModelFlow>
 </FocusCanvas>
@@ -66,12 +81,12 @@ Released two months before Muse Spark Open, **Muse Glimmer 30B** takes the oppos
 
 Instead of chasing raw breadth across audio and video, Glimmer targets always-on local agent loops: structured function calling, multi-step planning, local repository editing, and recovering cleanly when a tool call fails.[^glimmer-card] Shipping under **Apache 2.0** removes the revenue thresholds and custom license reviews that previously complicated commercial embedding of Llama-family weights, making Glimmer straightforward to bundle into local developer tools and edge runtimes such as llama.cpp and ExecuTorch.[^glimmer-card]
 
-[Figure 2](#figure-2) summarizes how Meta Superintelligence Labs divides the Muse open-weight portfolio across cloud clusters and local devices.
+[Figure 3](#figure-3) summarizes how Meta Superintelligence Labs divides the Muse open-weight portfolio across cloud clusters and local devices.
 
 <FocusCanvas size="wide" label="Meta Superintelligence Labs two-tier open-weight strategy from Muse Spark to Muse Spark Open and Muse Glimmer">
-<ModelFlow id="figure-2" title="Post-Llama two-tier release strategy in the Muse family" lanesJson='[{"label":"Cloud agent track (Muse Spark Open)","note":"High-capacity omni-modal MoE for multi-GPU servers and enterprise coding or tool-use pipelines.","steps":[{"label":"Proprietary Muse Spark","detail":"Closed MSL foundation family powering Meta AI apps and APIs"},{"label":"Muse Spark Open 816B-A42B","detail":"Oct 15, 2026: 816B MoE (42B active), 1M context, text/image/audio/video, NVFP4 ~530 GB","accent":true},{"label":"Muse Model License","detail":"Free for research and most developers; commercial agreement required for MaaS over 20M USD annual revenue"}]},{"label":"Local agent track (Muse Glimmer)","note":"Compact dense VLM distilled for privacy-preserving, single-GPU desktop and edge execution.","steps":[{"label":"Distillation from Muse Spark","detail":"Transfers planning, tool-calling, and error-recovery behavior into a 30B dense backbone"},{"label":"Muse Glimmer 30B","detail":"Aug 10, 2026: 52-layer dense decoder + frozen ViT-G/14, 100+ languages, fits 24GB to 32GB VRAM in 4-bit","accent":true},{"label":"Apache 2.0 License","detail":"Permissive open-source license for unrestricted local and commercial integration"}]}]' footer="Compares the two open-weight checkpoints released under meta-models on Hugging Face in August and October 2026.">
+<ModelFlow id="figure-3" title="Post-Llama two-tier release strategy in the Muse family" lanesJson='[{"label":"Cloud agent track (Muse Spark Open)","note":"High-capacity omni-modal MoE for multi-GPU servers and enterprise coding or tool-use pipelines.","steps":[{"label":"Proprietary Muse Spark","detail":"Closed MSL foundation family powering Meta AI apps and APIs"},{"label":"Muse Spark Open 816B-A42B","detail":"Oct 15, 2026: 816B MoE (42B active), 1M context, text/image/audio/video, NVFP4 ~530 GB","accent":true},{"label":"Muse Model License","detail":"Free for research and most developers; commercial agreement required for MaaS over 20M USD annual revenue"}]},{"label":"Local agent track (Muse Glimmer)","note":"Compact dense VLM distilled for privacy-preserving, single-GPU desktop and edge execution.","steps":[{"label":"Distillation from Muse Spark","detail":"Transfers planning, tool-calling, and error-recovery behavior into a 30B dense backbone"},{"label":"Muse Glimmer 30B","detail":"Aug 10, 2026: 52-layer dense decoder + frozen ViT-G/14, 100+ languages, fits 24GB to 32GB VRAM in 4-bit","accent":true},{"label":"Apache 2.0 License","detail":"Permissive open-source license for unrestricted local and commercial integration"}]}]' footer="Compares the two open-weight checkpoints released under meta-models on Hugging Face in August and October 2026.">
 
-**Figure 2.** Two-tier deployment and licensing split between Muse Spark Open and Muse Glimmer. Original synthesis from public release materials.[^msl][^spark-card][^glimmer-card]
+**Figure 3.** Two-tier deployment and licensing split between Muse Spark Open and Muse Glimmer. Original synthesis from public release materials.[^msl][^spark-card][^glimmer-card]
 
 </ModelFlow>
 </FocusCanvas>
@@ -93,3 +108,4 @@ The durable engineering takeaway is structural: as open-weight frontier models g
 [^spark-nvfp4]: Meta Superintelligence Labs. [Muse-Spark-Open-816B-A42B-NVFP4](https://huggingface.co/meta-models/Muse-Spark-Open-816B-A42B-NVFP4) and ecosystem serving notes, documenting ~1.6 TB BF16 vs ~530 GB NVFP4 footprints and `low`/`medium`/`high`/`xhigh` reasoning effort controls.
 [^glimmer-card]: Meta Superintelligence Labs. [Muse-Glimmer-30B model card](https://huggingface.co/meta-models/Muse-Glimmer-30B), released August 10, 2026 under Apache 2.0, documenting the 30B dense distilled architecture, 52-layer text decoder, frozen ViT-G/14 vision encoder, 100+ languages, and 4-bit single-GPU local deployment.
 [^eval]: Public benchmark summaries and license analyses for [Muse-Spark-Open-816B-A42B](https://huggingface.co/meta-models/Muse-Spark-Open-816B-A42B), reporting MCP-Atlas (89.2%), OSWorld Verified, GPQA Diamond (~89.0%), and the \$20 million annual MaaS revenue threshold in the Muse Model License.
+[^figure]: [Figure provenance](/figures/model-studies/muse-spark/SOURCES.md). Original AI-generated architectural synthesis created for Latent Light from cited public specifications.

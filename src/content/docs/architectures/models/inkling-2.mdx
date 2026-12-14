@@ -5,6 +5,7 @@ lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
 import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://thinkingmachines.ai/news/inkling-2-mini/" modelHref="https://huggingface.co/thinkingmachines/Inkling-2-Mini" modelName="thinkingmachines/Inkling-2-Mini" />
@@ -44,12 +45,26 @@ Layers 0 through 5 run once to build initial token representations, layers 6 thr
 
 <MathExpression display number="1" tex="L_{\mathrm{eff}} = L_{\mathrm{pre}} + T \cdot L_{\mathrm{loop}} + L_{\mathrm{post}} = 6 + 3 \times 12 + 6 = 48" />
 
-Because each layer uses sparse MoE routing (activating 8 of 128 experts per visit), the active parameter budget scales with the number of loop iterations rather than staying fixed at a single pass. A single base pass touches roughly 3.4B active parameters, and each of the two extra passes through the 12 looped MoE layers adds roughly 1.0B active parameters, reaching 5.4B active parameters per token over the full three-pass execution. [Figure 1](#figure-1) contrasts the compact 24-layer weight footprint with the 48-layer unrolled computation graph.[^mini-card]
+Because each layer uses sparse MoE routing (activating 8 of 128 experts per visit), the active parameter budget scales with the number of loop iterations rather than staying fixed at a single pass. A single base pass touches roughly 3.4B active parameters, and each of the two extra passes through the 12 looped MoE layers adds roughly 1.0B active parameters, reaching 5.4B active parameters per token over the full three-pass execution. [Figure 2](#figure-2) contrasts the compact 24-layer weight footprint with the 48-layer unrolled computation graph.[^mini-card]
+
+As shown in [Figure 1](#figure-1), the core architectural pieces fit together in one end-to-end flow.[^figure]
+
+<FocusCanvas size="wide" label="Inkling 2 Mini 3-pass Looped Transformer architecture diagram">
+<SourceFigure id="figure-1" src="/figures/model-studies/inkling-2/architecture.png" alt="Inkling 2 Mini architecture showing multimodal input, 6-layer entry stack, 12-layer looped core running 3 passes with top-8 of 128 MoE experts and gated rank-64 cross-loop controller, 6-layer exit stack, and 48-effective-layer output" minWidth={560}>
+<div slot="image">
+
+![Inkling 2 Mini 3-pass Looped Transformer architecture diagram](/figures/model-studies/inkling-2/architecture.png)
+
+</div>
+
+**Figure 1.** Architecture overview of Inkling 2 Mini: 24 physical layers unrolled into 48 logical passes via a 3-pass looped core and gated cross-loop controllers. Original visual synthesis from public specifications.[^figure]
+</SourceFigure>
+</FocusCanvas>
 
 <FocusCanvas size="wide" label="Inkling 2 Mini physical 24-layer weights versus unrolled 48-layer 3-pass execution">
-<ModelFlow id="figure-1" title="How Inkling 2 Mini turns 24 physical layers into 48 logical passes" lanesJson='[{"label":"Physical weights (~20 GB, 24 layers)","note":"Weights stay compact in mixed NVFP4 and MXFP8 precision so the model fits on 32 GB laptops.","steps":[{"label":"Entry stack (L0-L5)","detail":"6 unique MoE layers run once per token"},{"label":"Shared core (L6-L17)","detail":"12 physical MoE layers reused across 3 iterations","accent":true},{"label":"Exit stack (L18-L23)","detail":"6 unique MoE layers produce final logits"}]},{"label":"Unrolled forward pass (48 logical layers)","note":"Each pass activates 8 of 128 experts per layer: ~3.4B base pass plus ~1.0B per extra loop (5.4B total active).","steps":[{"label":"Entry (L0-L5)","detail":"Initial token and visual feature encoding"},{"label":"Loop pass 1 (L6-L17)","detail":"First core pass writes pass-1 KV cache and message"},{"label":"Loop pass 2 (L6-L17)","detail":"Reads gated message from pass 1; uses pass-2 KV cache","accent":true},{"label":"Loop pass 3 (L6-L17)","detail":"Reads gated message from pass 2; uses pass-3 KV cache","accent":true},{"label":"Exit (L18-L23)","detail":"Final refinement and next-token prediction"}]}]' footer="Layer boundaries (0-5, 6-17, 18-23), hidden size 2,304, and 8-of-128 MoE routing reflect the published Inkling-2-Mini configuration.">
+<ModelFlow id="figure-2" title="How Inkling 2 Mini turns 24 physical layers into 48 logical passes" lanesJson='[{"label":"Physical weights (~20 GB, 24 layers)","note":"Weights stay compact in mixed NVFP4 and MXFP8 precision so the model fits on 32 GB laptops.","steps":[{"label":"Entry stack (L0-L5)","detail":"6 unique MoE layers run once per token"},{"label":"Shared core (L6-L17)","detail":"12 physical MoE layers reused across 3 iterations","accent":true},{"label":"Exit stack (L18-L23)","detail":"6 unique MoE layers produce final logits"}]},{"label":"Unrolled forward pass (48 logical layers)","note":"Each pass activates 8 of 128 experts per layer: ~3.4B base pass plus ~1.0B per extra loop (5.4B total active).","steps":[{"label":"Entry (L0-L5)","detail":"Initial token and visual feature encoding"},{"label":"Loop pass 1 (L6-L17)","detail":"First core pass writes pass-1 KV cache and message"},{"label":"Loop pass 2 (L6-L17)","detail":"Reads gated message from pass 1; uses pass-2 KV cache","accent":true},{"label":"Loop pass 3 (L6-L17)","detail":"Reads gated message from pass 2; uses pass-3 KV cache","accent":true},{"label":"Exit (L18-L23)","detail":"Final refinement and next-token prediction"}]}]' footer="Layer boundaries (0-5, 6-17, 18-23), hidden size 2,304, and 8-of-128 MoE routing reflect the published Inkling-2-Mini configuration.">
 
-**Figure 1.** Physical weight storage versus unrolled three-pass execution in Inkling 2 Mini. Original explanatory diagram synthesized from the official announcement and model card.[^mini-news][^mini-card]
+**Figure 2.** Physical weight storage versus unrolled three-pass execution in Inkling 2 Mini. Original explanatory diagram synthesized from the official announcement and model card.[^mini-news][^mini-card]
 
 </ModelFlow>
 </FocusCanvas>
@@ -70,12 +85,12 @@ That cache design introduces a practical systems tradeoff worth keeping in mind 
 
 Rather than training solely in BF16 and relying on third-party 4-bit compression afterward, Inkling 2 Mini was trained and released natively in mixed **NVFP4** and **MXFP8** precision. That choice keeps the 26.4B checkpoint around 20 GB on disk and in memory while preserving accuracy on agentic coding, tool use, and visual reasoning tasks, with day-zero support across Hugging Face Transformers, vLLM, SGLang, llama.cpp, and Ollama.[^mini-news][^mini-card]
 
-Stepping back, Inkling 2 Mini sits at the local end of a three-tier family paired with **Tinker**, Thinking Machines Lab's fine-tuning and customization platform. [Figure 2](#figure-2) maps how the model generations connect to open-weights and Tinker workflows.[^mini-news][^small-card][^inkling-v1]
+Stepping back, Inkling 2 Mini sits at the local end of a three-tier family paired with **Tinker**, Thinking Machines Lab's fine-tuning and customization platform. [Figure 3](#figure-3) maps how the model generations connect to open-weights and Tinker workflows.[^mini-news][^small-card][^inkling-v1]
 
 <FocusCanvas size="wide" label="Inkling model family lineage and Tinker fine-tuning and local deployment paths">
-<ModelFlow id="figure-2" title="The Inkling family lineage and Tinker customization loop" lanesJson='[{"label":"Model family progression","note":"Each generation targets a distinct deployment envelope, from frontier multimodal to local laptop reasoning.","steps":[{"label":"Original Inkling (Jul 2026)","detail":"975B total / 41B active MoE; text, image, audio; 1M context"},{"label":"Inkling 2 Small (Nov 5, 2026)","detail":"594B total / 17B active MoE; vision and agentic coding; HF weights Nov 12"},{"label":"Inkling 2 Mini (Nov 20, 2026)","detail":"26.4B / 3.4B-5.4B active; 3-pass looped MoE; ~20 GB local","accent":true},{"label":"Mini Base (Dec 11, 2026)","detail":"Unaligned pretrained 26.4B checkpoint for custom RL and research"}]},{"label":"Adaptation and serving paths","note":"Apache 2.0 checkpoints support both local engines and hosted fine-tuning.","steps":[{"label":"Tinker platform","detail":"Domain fine-tuning, sampling, and RL customization API","accent":true},{"label":"Local runtimes","detail":"vLLM, SGLang, llama.cpp, Ollama on 32 GB+ Macs and local GPUs"}]}]' footer="Dates and parameter counts reflect public Thinking Machines Lab announcements and Hugging Face releases checked December 13, 2026.">
+<ModelFlow id="figure-3" title="The Inkling family lineage and Tinker customization loop" lanesJson='[{"label":"Model family progression","note":"Each generation targets a distinct deployment envelope, from frontier multimodal to local laptop reasoning.","steps":[{"label":"Original Inkling (Jul 2026)","detail":"975B total / 41B active MoE; text, image, audio; 1M context"},{"label":"Inkling 2 Small (Nov 5, 2026)","detail":"594B total / 17B active MoE; vision and agentic coding; HF weights Nov 12"},{"label":"Inkling 2 Mini (Nov 20, 2026)","detail":"26.4B / 3.4B-5.4B active; 3-pass looped MoE; ~20 GB local","accent":true},{"label":"Mini Base (Dec 11, 2026)","detail":"Unaligned pretrained 26.4B checkpoint for custom RL and research"}]},{"label":"Adaptation and serving paths","note":"Apache 2.0 checkpoints support both local engines and hosted fine-tuning.","steps":[{"label":"Tinker platform","detail":"Domain fine-tuning, sampling, and RL customization API","accent":true},{"label":"Local runtimes","detail":"vLLM, SGLang, llama.cpp, Ollama on 32 GB+ Macs and local GPUs"}]}]' footer="Dates and parameter counts reflect public Thinking Machines Lab announcements and Hugging Face releases checked December 13, 2026.">
 
-**Figure 2.** Evolution from original Inkling to the Inkling 2 family and its Tinker plus local-runtime ecosystem. Original synthesis from public release notes.[^mini-news][^mini-base][^small-card][^inkling-v1]
+**Figure 3.** Evolution from original Inkling to the Inkling 2 family and its Tinker plus local-runtime ecosystem. Original synthesis from public release notes.[^mini-news][^mini-base][^small-card][^inkling-v1]
 
 </ModelFlow>
 </FocusCanvas>
@@ -91,3 +106,4 @@ For a parallel 2026 take on looped transformer depth at 753B frontier scale, com
 [^mini-base]: Thinking Machines Lab. [Inkling-2-Mini-Base model card](https://huggingface.co/thinkingmachines/Inkling-2-Mini-Base), released December 11, 2026 under Apache 2.0. Documents the unaligned pretrained checkpoint, gated cross-loop message passing, rank-64 gating controllers, and per-pass KV and short-convolution state.
 [^small-card]: Thinking Machines Lab. [Inkling-2-Small model card](https://huggingface.co/thinkingmachines/Inkling-2-Small), announced November 5, 2026 with Hugging Face weights released November 12, 2026. Documents 594B total / 17B active multimodal MoE scale.
 [^inkling-v1]: Thinking Machines Lab. [Inkling release lineage and Tinker platform](https://thinkingmachines.ai/), July 2026 onward. Covers the original 975B total / 41B active natively multimodal Inkling flagship and Tinker customization API.
+[^figure]: [Figure provenance](/figures/model-studies/inkling-2/SOURCES.md). Original AI-generated architectural synthesis created for Latent Light from cited public specifications.
