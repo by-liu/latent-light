@@ -1,7 +1,7 @@
 ---
 title: Depth and Residual Paths
 description: Compare ordinary residuals, constrained multiple streams, depth attention and gated reads and writes.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -28,67 +28,83 @@ or optimization budget.
 
 ## The baseline: one running stream
 
-An ordinary residual block adds a sublayer update to its input:
+An ordinary residual block adds each sublayer's update onto a single shared
+highway ([Equation (1)](#equation-1)):
 
 <MathExpression display number="1" tex="x_{\ell+1}=x_\ell+F_\ell(x_\ell)" />
 
-F here abstracts over normalization and the sublayer. Pre normalization and
-post normalization have different exact formulas; the schematic does not
-erase that distinction. The bypass gives earlier features a direct route
-alongside newly computed features.[^transformer][^mhc]
+Here <MathExpression tex="F_\ell" /> abstracts over normalization and the
+sublayer (pre-normalization and post-normalization have different exact
+formulas). That simple addition lets gradients and early features travel
+directly to deep layers, but every sublayer must overwrite and share the same
+<MathExpression tex="D" />-wide vector.[^transformer][^mhc]
 See [Foundations](/architectures/foundations/#components-and-full-model)
 for the original ordering, and [GPT-2](/architectures/models/gpt-2/) for a
-concrete pre normalized decoder.
+concrete pre-normalized decoder.
 
 ## Multiple streams: widen the route, not necessarily the sublayer
 
-Hyper connections keep several residual streams. One mapping reads them into
-a sublayer input, another distributes the update, and a third mixes the
-bypass. With X containing r rows of width D, a local abstraction is:[^mhc]
+Hyper-connections widen the residual highway into <MathExpression tex="r" />
+parallel streams while keeping the sublayer input at width
+<MathExpression tex="D" />. With <MathExpression tex="X_\ell" /> holding
+<MathExpression tex="r" /> rows of width <MathExpression tex="D" />,
+[Equation (2)](#equation-2) separates reading, updating, and mixing:[^mhc]
 
 <MathExpression display number="2" tex="X_{\ell+1}=B_\ell X_\ell+C_\ell F_\ell(A_\ell X_\ell)" />
 
-A has shape 1 × r, B has shape r × r, and C has shape r × 1.
-The sublayer still receives width D, while the residual carries rD values.
-This does not make residual storage or memory traffic free.
+Here <MathExpression tex="A_\ell" /> has shape
+<MathExpression tex="1 \times r" />, <MathExpression tex="B_\ell" /> has shape
+<MathExpression tex="r \times r" />, and <MathExpression tex="C_\ell" /> has
+shape <MathExpression tex="r \times 1" />. The sublayer compute stays width
+<MathExpression tex="D" />, while the residual highway carries
+<MathExpression tex="rD" /> values (adding activation memory and bandwidth
+traffic).
 
-Unrestricted products of bypass mixing matrices can amplify or suppress
-signals. mHC constrains B to be nonnegative with row and column sums one,
-using a practical Sinkhorn projection. The ideal doubly stochastic bypass
-has useful conservation and norm properties. Those properties do not prove
-that the entire nonlinear network is nonexpansive or immune to instability.[^mhc]
-For an applied model study, read [DeepSeek-V4](/architectures/models/deepseek-v4/).
+Unrestricted bypass matrices <MathExpression tex="B_\ell" /> can amplify or
+collapse signals across dozens of layers. **mHC** constrains
+<MathExpression tex="B_\ell" /> to be doubly stochastic (nonnegative with row
+and column sums equal to one) via Sinkhorn projection, giving clean signal
+conservation across depth.[^mhc] See [DeepSeek-V4](/architectures/models/deepseek-v4/)
+for how this behaves in a large model.
 
 ## Attention Residuals: select earlier representations
 
-Attention Residuals use a learned query to score earlier representations for
-the current token. Softmax weights mix their original values, rather than
-uniformly accumulating every update.[^kimi]
-
-In a simplified full depth formulation:
+Instead of blindly summing every past layer with weight 1, **Attention
+Residuals** let layer <MathExpression tex="\ell" /> use a learned query
+<MathExpression tex="w_\ell" /> to attend over earlier depth outputs for the
+**same token** ([Equation (3)](#equation-3)):[^kimi]
 
 <MathExpression display number="3" tex="\alpha_{\ell,i}=\operatorname{softmax}_i\!\bigl(w_\ell^\top\operatorname{RMSNorm}(v_i)\bigr),\qquad h_\ell=\sum_i\alpha_{\ell,i}v_i" />
 
-v<sub>i</sub> are earlier sublayer outputs or the embedding, and w<sub>ℓ</sub>
-is a learned query. The sources here are **depth representations for this
-token**, not past tokens in the KV cache.
-
-Keeping every earlier source adds memory and pipeline communication costs.
-Block Attention Residuals reduce that overhead through block summaries.
-The [Kimi K3 study](/architectures/models/kimi-k3/) explains its concrete
-use and the difference between full and block forms.[^kimi]
+Here <MathExpression tex="v_i" /> are earlier sublayer outputs (or the input
+embedding). Unlike sequence attention, this reads **across layers for the
+current token**, not across past tokens in the KV cache. Because retaining
+every layer output increases activation memory and pipeline communication,
+[Kimi K3](/architectures/models/kimi-k3/) uses Block Attention Residuals to
+summarize blocks of layers.[^kimi]
 
 ## Gated residuals: learn reads and writes
 
-Qwen3.8-Next keeps four branches, normalizes them separately, and uses
-elementwise read gates to form a sublayer input. Separate branch write gates
-distribute the resulting update. Its design does not use an unrestricted
-matrix that continuously remixes every bypass branch into every other branch.[^qwen]
+[Qwen3.8-Next](/architectures/models/qwen3-8-flash-next/) keeps four
+separately normalized branches and uses elementwise read and write gates rather
+than a full <MathExpression tex="r \times r" /> mixing matrix. Tellingly, its
+ablations found that restricting reads to the top two branches looked harmless
+in pretraining loss yet degraded later downstream quality: a reminder that a
+shortcut must survive the full training pipeline, not just one loss curve.[^qwen]
 
-The report finds that limiting reads to the two highest gated branches can
-look nearly harmless in pretraining metrics yet degrade later quality.
-This is a useful negative result: a plausible shortcut must survive the
-rest of training, not only one loss curve.[^qwen]
+## Looped transformers: scaling depth by reusing layers
+
+A late-2026 shift extends depth without adding new weights at all: run a middle block of layers multiple times per token. In November 2026, [Inkling 2 Mini](/architectures/models/inkling-2/) (24 physical layers: 6 entry, 12 looped three times, 6 exit = 48 effective layers) and [GLM-5.4](/architectures/models/glm-5-4/) (78 physical layers with a 28-layer middle block looped twice = 106 effective passes) both shipped production looped transformers. The main stability challenge is preventing activation norms from drifting across repeated passes: Inkling 2 uses gated cross-loop controllers with per-pass KV state, while GLM-5.4 uses per-token **Gated Progressive Updates** to regulate residual writes.[^inkling2][^glm54]
+
+## Compare the five residual and depth tradeoffs
+
+| Residual design | Extra state per token | How depth is mixed | Main engineering cost | Concrete study |
+| --- | --- | --- | --- | --- |
+| Standard residual | <MathExpression tex="1 \times D" /> | Uniform addition | Shared bottleneck across all layers | [GPT-2](/architectures/models/gpt-2/) |
+| mHC multi-stream | <MathExpression tex="r \times D" /> | Doubly stochastic matrix <MathExpression tex="B_\ell" /> | Higher residual bandwidth and Sinkhorn projection | [DeepSeek-V4](/architectures/models/deepseek-v4/) |
+| Attention Residuals | Retained layer or block summaries | Learned softmax query across depth | Pipeline communication and activation storage | [Kimi K3](/architectures/models/kimi-k3/) |
+| Gated residual branches | 4 normalized branches | Learned elementwise read/write gates | Extra branch normalization and routing sensitivity | [Qwen3.8-Next](/architectures/models/qwen3-8-flash-next/), [Qwen4](/architectures/models/qwen4/) |
+| Looped layers (recurrent depth) | Per-pass KV / loop-gate state | Reuses middle weights across <MathExpression tex="K" /> passes | Higher per-token compute at fixed parameter memory | [Inkling 2](/architectures/models/inkling-2/), [GLM-5.2 / 5.4](/architectures/models/glm-5-4/) |
 
 ## Judge the route and its overhead together
 
@@ -98,7 +114,7 @@ quality. A stable bypass is not enough if the added state makes execution
 impractical; lower pretraining loss is not enough if later behavior regresses.
 
 These are proposed review criteria, not experiments performed here.
-Selected mechanisms rechecked October 10, 2026. For the computation inside
+Selected mechanisms rechecked December 13, 2026. For the computation inside
 the route, continue with [FFNs and experts](/architectures/evolution/ffns-and-experts/)
 or [Attention and memory](/architectures/evolution/attention-and-memory/).
 
@@ -106,3 +122,5 @@ or [Attention and memory](/architectures/evolution/attention-and-memory/).
 [^mhc]: Zhenda Xie et al. [mHC: Manifold-Constrained Hyper-Connections](https://arxiv.org/html/2512.24880v1), 2025, sections 3 and 4. Equations (1) and (2) use equivalent local schematic notation; Equation (2) suppresses transpose notation by defining C as a column.
 [^kimi]: Kimi Team. [Kimi K3: Open Frontier Intelligence](https://arxiv.org/html/2607.24653v1), 2026, section 2.2, equations 8 to 11. Equation (3) abstracts the full depth form; the released model's block handling is discussed separately in its study.
 [^qwen]: Qwen Team. [On the Design of Qwen3.8-Next Architecture](https://arxiv.org/html/2608.30320v1), 2026, section 2.2: Gated Residual and branch read ablations.
+[^inkling2]: Thinking Machines Lab. [Inkling 2 Mini](https://thinkingmachines.ai/news/inkling-2-mini/), November 2026: 3-pass looped transformer and gated cross-loop controllers.
+[^glm54]: Z.ai. [GLM-5.4](https://z.ai/blog/glm-5.4), November 2026: 28-layer two-pass loop transformer and Gated Progressive Updates.

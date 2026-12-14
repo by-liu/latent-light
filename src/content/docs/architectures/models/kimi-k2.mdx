@@ -1,7 +1,7 @@
 ---
 title: Kimi K2
 description: A trillion parameter sparse model shaped by stable Muon training, data rephrasing, and tool grounded post training.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -16,9 +16,9 @@ Kimi K2 asks how to train a much larger pool of experts without making every tok
 
 - **Stabilize the optimizer, not just the forward pass.** MuonClip constrains growing attention logits by rescaling selected query and key weights after an optimizer step.[^report]
 - **Expand capacity through sparse experts.** The model stores about a trillion parameters but activates roughly 33B for a token, with MLA controlling attention cache size.[^report]
-- **Train decisions in environments.** Synthetic tool trajectories, executable verifiers, and a learned self critic provide different forms of feedback. They are complementary, not equally reliable ground truth.[^report]
+- **Train decisions in environments.** Synthetic tool trajectories, executable verifiers, and a learned self critic supply complementary feedback, trading off broad synthetic coverage against strict real-world execution checks.[^report]
 
-The public weights and technical report make these choices inspectable. This is an open weight release with a **modified MIT license**, not a complete open training dataset or unrestricted standard MIT grant.[^repo][^license]
+The public weights and technical report make these choices inspectable under a **modified MIT license**, though the training dataset itself is not released.[^repo][^license]
 
 Study scope: original July 2025 report, relevant optimizer and tool formatting appendices, original K2 Instruct artifact and licenses. This page does not cover K2 Thinking or K2-Instruct-0905. No checkpoint executed. Evidence checked October 10, 2026.
 
@@ -36,22 +36,22 @@ Representative checkpoint: **Kimi-K2-Instruct**, the original nonthinking instru
 
 ## Architecture: more experts, similar active work
 
-The decoder has 61 layers and a residual width of 7,168. Its first FFN is dense. Other layers combine one shared expert with eight selected experts from 384 routed experts, each with intermediate width 2,048. MLA uses 64 attention heads, a 512 dimensional KV latent, and a decoupled 64 dimensional RoPE key. Compared with DeepSeek-V3, the design expands the expert pool while reducing the attention head count.[^report][^config]
+K2's architectural bet is to move capacity out of attention heads and into a wider pool of sparse experts, keeping per-token compute close to DeepSeek-V3 while giving the model far more specialized weights to draw from. To realize that tradeoff, the decoder uses 61 layers with a residual width of 7,168. Its first FFN is dense, while the remaining layers combine one shared expert with eight routed experts chosen from 384, each with intermediate width 2,048. MLA uses 64 attention heads, a 512 dimensional KV latent, and a decoupled 64 dimensional RoPE key.[^report][^config]
 
-The important distinction is **stored capacity versus per token computation**. A larger pool permits more specialist weights without executing every expert, but all those weights still need storage and suitable placement. Dispatch, communication, and uneven expert loads remain real costs. Unlike V3, K2 does not group its expert selection into node limited routing. Compressed MLA cache also grows with context; it is not recurrent fixed memory.[^report]
+The key tension is **stored capacity versus per-token computation**. Expanding the expert pool adds specialist capacity without running every expert on every token, yet all 1.04T parameters still require memory, placement, and cross-device communication. Unlike DeepSeek-V3, K2 drops node-limited routing in favor of unconstrained selection, leaving load balance and dispatch traffic as active system constraints. Even with MLA compression, the KV cache still grows linearly with context length rather than staying fixed like a recurrent state.[^report]
 
 <details>
 <summary>Why increase sparsity but reduce attention heads?</summary>
 
-The small scale sparsity experiments hold eight active experts and one shared expert fixed while varying total experts. At validation loss 1.5, the fitted optimum for sparsity 48 needs 1.15 times less FLOPs than sparsity 32. This is a scaling fit, not a measured full K2 versus V3 training cost.[^scaling]
+Small-scale sparsity ablations hold eight active experts and one shared expert fixed while varying total experts. At validation loss 1.5, the fitted optimum for sparsity 48 needs 1.15 times fewer FLOPs than sparsity 32, showing the directional scaling advantage even though it is a small-scale fit rather than a measured full K2 versus V3 training run.[^scaling]
 
-A separate head count study finds only 0.5–1.2% lower validation loss from doubling heads under its iso token comparisons. The report estimates that increasing 64 to 128 heads at 128K context, keeping 384 experts, adds 83% inference FLOPs. K2 therefore spends more capacity on stored experts and less arithmetic on attention heads; communication and weight storage still constrain the choice.[^scaling]
+A separate head-count study finds only 0.5 to 1.2% lower validation loss from doubling heads under iso-token comparisons. By contrast, increasing 64 to 128 heads at 128K context while keeping 384 experts adds an estimated 83% inference FLOPs. K2 therefore invests its budget in stored experts and trims attention-head arithmetic, trading compute savings against weight storage and routing communication.[^scaling]
 
 </details>
 
 ## MuonClip: control a failure mode after the update
 
-Muon orthogonalizes momentum based matrix updates. At larger scale, the authors observed exploding pre softmax query key scores with ordinary Muon. RMS normalization of the input does not directly bound the spectral norms of the learned query and key projections. MuonClip therefore adds QK-Clip after the optimizer's weight update.[^report]
+Muon orthogonalizes momentum-based matrix updates, which accelerates training but can let pre-softmax query-key scores explode at large scale. Because RMS normalization on the inputs does not directly bound the spectral norms of the learned query and key projections, MuonClip adds a post-update safeguard called QK-Clip, illustrated in [Figure 1](#figure-1).[^report]
 
 <FocusCanvas label="MuonClip update path" size="diagram">
 <ModelFlow id="figure-1" title="An optimizer step with a head specific safeguard" lanesJson='[{"label":"Training step","steps":[{"label":"Forward and backward","detail":"Record each head\u0027s largest attention score"},{"label":"Muon update","detail":"Momentum, orthogonalization, scale and weight decay"},{"label":"QK-Clip","detail":"Rescale only heads above threshold","accent":true},{"label":"Next forward pass","detail":"Apply the rescaled projections"}],"note":"The clipping changes weights after the update. It is not a soft cap inserted into the current attention softmax."}]'>
@@ -59,17 +59,17 @@ Muon orthogonalizes momentum based matrix updates. At larger scale, the authors 
 </ModelFlow>
 </FocusCanvas>
 
-For a head with recorded maximum score <MathExpression tex="S_{\max}^{h}" />, define:[^report]
+The idea is surgical: track the largest attention score each head produced in the batch, and only shrink the projections of heads that crossed a safety ceiling. For a head with recorded maximum score <MathExpression tex="S_{\max}^{h}" />, [Equation (1)](#equation-1) computes its rescaling factor:[^report]
 
 <MathExpression display number="1" tex="\gamma_h=\min\left(1,\frac{\tau}{S_{\max}^{h}}\right),\qquad \tau=100" />
 
-The content query and key projection factors are each multiplied by <MathExpression tex="\sqrt{\gamma_h}" />. Their dot product therefore scales by <MathExpression tex="\gamma_h" />. The head specific rotary query factor receives <MathExpression tex="\gamma_h" />; the shared rotary key projection is left unchanged. This respects MLA's shared positional path rather than blindly multiplying every Q and K weight by the same factor.[^report]
+The content query and key projection factors are each multiplied by <MathExpression tex="\sqrt{\gamma_h}" /> so their dot product scales cleanly by <MathExpression tex="\gamma_h" />. On the positional path, the head-specific rotary query factor receives <MathExpression tex="\gamma_h" /> while the shared rotary key projection stays untouched, respecting MLA's shared positional key rather than rescaling every weight blindly.[^report]
 
-The safeguard is selective and can become inactive. It controls weight growth using the observed batch; it does not promise that a different next batch can never exceed the threshold. Appendix D reports that 12.7% of heads triggered clipping at least once during the initial 70,000 steps, then all heads eventually fell below the threshold. A separate 3B total, 0.5B active experiment with a more aggressive threshold of 30 found negligible loss differences. That bounded experiment supports the safeguard's feasibility; it does not isolate every contributor to the final trillion parameter model.[^report]
+Because QK-Clip acts only when a head exceeds <MathExpression tex="\tau" />, it stays out of the way once training settles. Appendix D reports that 12.7% of heads triggered clipping at least once during the first 70,000 steps before all heads dropped below the threshold. Because the trigger uses the current batch, a later batch can still spike temporarily, and a separate 3B total, 0.5B active experiment with a stricter threshold of 30 showed negligible loss differences. That bounded test confirms the safeguard does not hurt convergence on its own, while trillion-parameter stability still rests on the full recipe.[^report]
 
 ## Data and training recipe
 
-K2 rephrases selected knowledge and mathematics material to expose the same information through different styles and perspectives. Generation proceeds over chunks, with checks for fidelity to the source. The goal is to reduce repetitive presentations, not license arbitrary hallucinated facts as pretraining data.[^report]
+High-quality knowledge and mathematics corpora are finite, and simply repeating raw passages leads to memorization. K2 addresses this by rephrasing selected material in varied styles and perspectives, rewriting chunks sequentially while checking fidelity against the source so the model sees fresher phrasing without drifting into hallucinated facts.[^report]
 
 <FocusCanvas label="A full source excerpt provides context while small chunks are rewritten sequentially using earlier outputs, then concatenated" size="figure">
 <SourceFigure id="figure-2" src="/figures/model-studies/kimi-k2/rephrasing.png" alt="A full source excerpt provides context while small chunks are rewritten sequentially using earlier outputs, then concatenated" minWidth={620}>
@@ -83,9 +83,9 @@ K2 rephrases selected knowledge and mathematics material to expose the same info
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 2](#figure-2) retains the full 4,096 token excerpt as context while rewriting 256 token chunks sequentially. Earlier rewritten chunks condition later ones. Fidelity checking remains a separate quality control step; the diagram is not a guarantee that generation preserves every fact.[^rephrasing]
+[Figure 2](#figure-2) keeps the full 4,096 token excerpt in context while rewriting 256 token chunks sequentially, conditioning each new chunk on earlier rewrites so tone and structure stay coherent. A separate fidelity check then filters the rewritten text to catch factual drift.[^rephrasing]
 
-One early knowledge experiment contrasts repeating raw documents, repeating one rewrite, and using multiple distinct rewrites. SimpleQA rises from 23.76 to 27.39 to 28.94 in that setup. The production knowledge corpora are rephrased at most twice, rather than applying the ten rewrite experimental condition to every corpus. Those are recipe comparisons on an internal experimental model; they do not establish a universal advantage for synthetic data or attribute the full K2 gain to rephrasing.[^report]
+In an early knowledge experiment comparing raw document repetition, repeating a single rewrite, and using multiple distinct rewrites, SimpleQA rose from 23.76 to 27.39 to 28.94. For production pretraining, K2 caps knowledge rephrasing at most twice rather than applying the ten-rewrite experimental setting everywhere. These internal ablations show why rephrasing helped in K2's setup, though the full model's gains reflect the entire training recipe rather than rewriting alone.[^report]
 
 The main recipe uses 4K sequences, a 67M token global batch, weight decay 0.1, and MuonClip. After 500 warmup steps, learning rate stays at 0.0002 for the first 10T tokens, then decays across 5.5T tokens. Annealing and long context activation lower it further to 0.000007.[^report]
 
@@ -94,7 +94,7 @@ The main recipe uses 4K sequences, a 67M token global batch, weight decay 0.1, a
 
 The reported training system combines 16 way pipeline parallelism, 16 way expert parallelism, and ZeRO-1 data parallelism. It overlaps communication with an interleaved pipeline schedule and offloads activations to CPU memory. Selective recomputation protects scarce device memory.[^report]
 
-FP8 is used to **store selected activations**, not for the report's training matrix computation. The authors explicitly avoid FP8 computation after observing quality risks in preliminary studies. The released Instruct artifact's quantization metadata is an inference storage choice, not evidence that the pretraining run used the same arithmetic.[^report][^config]
+FP8 is used to **store selected activations**, while the report's training matrix multiplications avoid FP8 computation after preliminary runs showed quality risks. The FP8 metadata in the released Instruct checkpoint reflects how the weights are stored for inference rather than the precision used during pretraining.[^report][^config]
 
 </details>
 
@@ -112,27 +112,25 @@ FP8 is used to **store selected activations**, not for the report's training mat
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 3](#figure-3) shows two different creation steps. On the left, real MCP tools and generated interfaces define the available action space, which supports task and rubric generation. On the right, a user agent, task agent, and tool simulator produce an interaction history; a separate rubric judge filters it. A simulated observation is not an independently executed real world outcome.[^report]
+[Figure 3](#figure-3) separates environment creation from trajectory collection. On the left, real MCP tools and generated interfaces define the action space used to synthesize tasks and rubrics. On the right, a user agent, task agent, and tool simulator generate multi-turn histories that a separate rubric judge filters. Because the simulator approximates tool behavior rather than running live systems, these synthetic trajectories broaden coverage while real executable environments for coding and software engineering anchor accuracy.[^report]
 
-Tool synthesis first builds interfaces and state transitions, then agent tasks with rubrics, then multi step interactions between user, agent and tool simulator. A judge filters trajectories. Real executable environments provide additional coding and software engineering experience. Simulated tool state is useful coverage, but its fidelity must be tested before transferring a policy to real systems.[^report]
+RL blends tasks that have deterministic verifiers with open-ended instruction tasks. Code tasks lean on execution checks, while broader behavior relies on a learned self-critic that produces pairwise rubric judgments and is itself refined on verifiable tasks. Because the critic is still a learned model, its preference scores work best where deterministic checks are unavailable.[^report]
 
-RL mixes tasks with verifiable answers and less directly verifiable tasks. Code can use execution checks; instruction tasks can combine programmatic and judge checks. A learned self critic produces pairwise rubric based judgments for broader behavior and is refined using signals from verifiable tasks. Its judgments remain model generated preferences, not independent truth.[^report]
-
-K2 uses the policy optimization method from Kimi K1.5, rather than simply labeling all group sampled reasoning training “GRPO.” A simplified form of the report's objective is:[^report]
+For policy updates, K2 adopts the regularized regression objective from Kimi K1.5 rather than standard GRPO. Intuitively, [Equation (2)](#equation-2) pushes each response's log-probability ratio toward its reward advantage above the group mean, scaled by a regularization weight:[^report]
 
 <MathExpression display number="2" tex="\mathcal{L}(\theta)=\mathbb{E}\!\left[\left(r_i-\bar r-\tau\log\frac{\pi_\theta(y_i\mid x)}{\pi_{\mathrm{old}}(y_i\mid x)}\right)^2\right]" />
 
-Here <MathExpression tex="\bar r" /> is the group reward baseline and <MathExpression tex="\tau" /> controls regularization, distinct from the clipping threshold in Equation (1). The report also describes task dependent token budgets, truncation penalties, auxiliary pretraining loss to resist forgetting, and temperature scheduling. These choices affect exploration and response cost.[^report]
+Here <MathExpression tex="\bar r" /> is the group reward baseline and <MathExpression tex="\tau" /> sets the regularization strength, distinct from the clipping threshold in [Equation (1)](#equation-1). Task-dependent token budgets, truncation penalties, an auxiliary pretraining loss to prevent forgetting, and temperature scheduling further shape exploration and response length.[^report]
 
 ## RL systems: synchronized learning, partial trajectories
 
-K2's training and inference engines are **colocated and synchronized**, unlike GLM-5's continuously decoupled actors. A controller alternates rollout and learning on the same workers. Training parameters are offloaded during generation; a checkpoint engine streams and reshards updated parameters for the inference replicas. The authors report a full refresh in less than 30 seconds in their system, not a universal bandwidth requirement or latency promise.[^rlsystems]
+K2's training and inference engines are **colocated and synchronized**, unlike GLM-5's continuously decoupled actors. A controller alternates rollout and learning on the same workers: training parameters offload during generation, and a checkpoint engine streams and reshards updated weights back to inference replicas. In Moonshot's cluster, that refresh finishes in under 30 seconds, though actual sync time depends on interconnect bandwidth.[^rlsystems]
 
-Agent tasks can wait on environment services for a long time. Independent environment services and many concurrent rollouts reduce idle GPU time. Partial rollout pauses unfinished long trajectories and resumes them in a later RL iteration rather than waiting for every straggler. That scheduling optimization does not mean the entire learner and actor system is fully asynchronous.[^rlsystems]
+Agent tasks often stall waiting on external environment services. Independent environment services and high rollout concurrency keep GPUs busy, while partial rollouts pause unfinished long trajectories and resume them in a later RL iteration instead of blocking the whole batch on stragglers. This scheduling trick raises utilization without turning the learner-actor loop into a fully asynchronous system.[^rlsystems]
 
 ## Inference, evidence and limits
 
-Tool calls are serialized model outputs. An application still needs to parse them, authorize operations, execute tools, and return results using the release's conversation format. A strong tool benchmark is not permission to expose unrestricted shell or network access.[^report][^repo]
+Tool calls remain serialized model outputs: the host application still parses them, authorizes actions, executes tools, and returns results in the release's conversation format. Strong tool benchmarks still call for standard sandboxing and permission boundaries before exposing shell or network access.[^report][^repo]
 
 The main evaluation is nonthinking, generally with an 8K output limit; the SWE-bench Agentless setup uses 16K. Repeated run averages and best of multiple attempts must not be mixed. For example, the report's SWE-bench agent result rises from 65.8 in a single attempt to 71.6 with an internal verifier selecting among attempts. That gain includes extra test time search and selection.[^report]
 

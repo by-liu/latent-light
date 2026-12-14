@@ -1,7 +1,7 @@
 ---
 title: Llama 3 and 3.1
 description: A familiar dense decoder made stronger through data, scale, long context, and an iterative post-training system.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -9,14 +9,14 @@ import SourceFigure from '../../../../components/architectures/SourceFigure.astr
 
 <ModelResources reportHref="https://arxiv.org/abs/2407.21783v3" modelHref="https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct" modelName="meta-llama/Llama-3.1-8B-Instruct" />
 
-Llama 3 shows how far a fairly familiar Transformer can go when data, training infrastructure, and post-training improve together. The July 2024 Llama 3.1 release added 128K context and a 405B model, while keeping smaller checkpoints available for adaptation and deployment. Its central lesson is a system lesson: strong architecture is necessary, but the surrounding recipe matters just as much.[^1][^2]
+Llama 3 shows how far a familiar Transformer decoder can go when data curation, training infrastructure, and post-training improve together. The July 2024 Llama 3.1 release added 128K context and a 405B model while keeping smaller 8B and 70B checkpoints practical to adapt and deploy. Its central lesson is a systems lesson: clean architecture is the foundation, and the surrounding recipe drives much of the gain.[^1][^2]
 
 ## Highlights
 
-- **Continuity, not a new block.** A dense causal decoder combines RMSNorm, RoPE, SwiGLU, and grouped-query attention. The report emphasizes training quality and scale rather than replacing attention.[^1]
+- **Continuity, not a new block.** A dense causal decoder pairs RMSNorm, RoPE, SwiGLU, and grouped-query attention, focusing investment on data quality and training scale rather than replacing attention.[^1]
 - **A broad released family.** Llama 3.1 offers 8B, 70B, and 405B text models in pretrained and instruction-tuned forms, with eight explicitly supported languages.[^2]
-- **An iterative alignment pipeline.** Reward modeling, rejection sampling, supervised fine-tuning, and DPO turn a pretrained model into an assistant. This is not simply one final instruction dataset.[^1]
-- **Useful, but not unrestricted.** Weights are available under the custom Llama 3.1 Community License, not an Apache or MIT weight license.[^3]
+- **An iterative alignment pipeline.** Repeated rounds of reward modeling, rejection sampling, supervised fine-tuning, and DPO turn the pretrained base into an assistant rather than relying on one static instruction dataset.[^1]
+- **Useful, with custom license terms.** Weights ship under the custom Llama 3.1 Community License rather than Apache 2.0 or MIT.[^3]
 
 ## Scope and scale
 
@@ -32,13 +32,13 @@ This study anchors dimensions and compute to **Llama 3.1 8B**, released July 23,
 | Context | 128K tokens |
 | Availability | Pretrained and Instruct weights; custom license and access conditions |
 
-Dimensions come from report Table 3; data, compute, and context come from the official card. GPU hours are accumulated device time, not elapsed wall-clock duration. The report’s 3.8 × 10²⁵ FLOPs belongs to the 405B training run, not the 8B checkpoint.[^1][^2]
+Dimensions come from report Table 3; data, compute, and context come from the official card. GPU hours measure accumulated device time rather than wall-clock duration, and the report's <MathExpression tex="3.8 \times 10^{25}" /> FLOPs figure applies to the 405B run rather than 8B.[^1][^2]
 
 The official card and license were inspected at a pinned repository revision. The selected Hugging Face weight repository is access-gated, so its configuration was not directly inspected. No weights were downloaded or benchmarked. Public library code was inspected to trace the relevant decoder and cache contracts.[^2][^3][^4]
 
 ## Architecture: keep the decoder, strengthen the system
 
-The text path is tokenizer, embeddings, repeated causal decoder blocks, final normalization, and vocabulary logits. Each block has a pre-normalized attention branch and a pre-normalized SwiGLU branch, both added back to the residual stream. GQA shares keys and values across groups of query heads; it does not remove the distinct query heads.[^1][^4]
+Text flows through a tokenizer, embedding table, repeated causal decoder blocks, final normalization, and a vocabulary projection. Each block runs a pre-normalized attention branch and a pre-normalized SwiGLU branch, adding both back to the residual stream. Grouped-query attention (GQA) shares each key and value head across a group of query heads, cutting cache memory while preserving full query diversity.[^1][^4]
 
 <FocusCanvas size="diagram" label="Original Llama 3 text architecture: text tokens become embeddings, repeated attention and feed-forward blocks produce a token, and generated text feeds the next autoregressive step.">
 <SourceFigure id="figure-1" src="/figures/model-studies/llama-3/report-architecture.png" alt="Original Llama 3 text architecture: text tokens become embeddings, repeated attention and feed-forward blocks produce a token, and generated text feeds the next autoregressive step." minWidth={800}>
@@ -52,31 +52,25 @@ The text path is tokenizer, embeddings, repeated causal decoder blocks, final no
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 1](#figure-1) is the text path, not the report's separate experimental
-vision or speech adapters. The dashed return arrow is generation: a selected
-output token becomes context for the next step. GQA changes attention storage
-and computation; SFT and DPO change how this same network responds to
-instructions. Neither explains every improvement on its own.[^1][^4]
+[Figure 1](#figure-1) shows the core text path (separate from the report's experimental vision and speech adapters). The dashed return arrow illustrates autoregressive decoding, where each generated token becomes context for the next step. GQA trims attention storage and memory bandwidth, while SFT and DPO reshape how the same network follows instructions.[^1][^4]
 
 ## Two practical architectural changes
 
 ### GQA reduces the cache, not the need for evidence
 
-For the 8B model, four query heads share each KV head. Relative to full multi-head attention with 32 KV heads, the raw KV storage is reduced by a factor of four at the same head dimension, batch, context, and precision. That is a derived storage comparison, not a claim of four times faster serving.[^1][^4]
+During autoregressive decoding, the KV cache grows linearly with batch size, layer count, sequence length, and the number of stored KV heads. In Llama 3.1 8B, four query heads share each KV head, cutting raw KV cache storage by 4× compared with 32 independent KV heads at the same precision and context length. Raw cache memory follows [Equation (1)](#equation-1):[^1][^4]
 
 <MathExpression display number="1" tex="M_{\mathrm{KV}}=2BLTH_{\mathrm{KV}}d_hb" />
 
-Here B is batch size, L is layer count, T is cached tokens, and b is bytes per stored value. For L = 32, H_KV = 8, d_h = 128, and two-byte values, a single 128K-token sequence needs about **16 GiB of raw KV tensors**, before allocator overhead, activations, and weights. This estimate makes the tradeoff visible: fewer KV heads help, but a very long context is still expensive. It assumes 128K = 131,072 tokens.[^1]
+Here <MathExpression tex="B" /> is batch size, <MathExpression tex="L" /> is layer count, <MathExpression tex="T" /> is cached tokens, <MathExpression tex="H_{\mathrm{KV}}" /> is KV head count, <MathExpression tex="d_h" /> is head width, and <MathExpression tex="b" /> is bytes per stored element. Plugging in <MathExpression tex="L=32" />, <MathExpression tex="H_{\mathrm{KV}}=8" />, <MathExpression tex="d_h=128" />, and two-byte values into [Equation (1)](#equation-1), a single 128K-token sequence (131,072 tokens) still requires about **16 GiB of raw KV tensors** before weights, activations, and allocator overhead. GQA makes long context far more practical, though 128K serving remains memory-intensive and a 4× smaller cache does not translate directly into 4× faster decoding.[^1]
 
 ### A larger tokenizer spends fewer positions on many texts
 
-The report expands the vocabulary to roughly 128K: about 100K tokens from a tiktoken vocabulary plus 28K additions aimed at non-English text. Its reported English compression improves from 3.17 to 3.94 characters per token. This can reduce sequence length for a given text, but a larger embedding and output vocabulary has its own parameter and compute cost.[^1]
-
-This is a tokenizer tradeoff, not a guarantee that every language or every document gets the same compression benefit.
+The vocabulary expands to roughly 128K tokens: about 100K from a tiktoken vocabulary plus 28K additions targeting non-English text. Reported English compression rises from 3.17 to 3.94 characters per token, letting the model process more text in fewer sequence positions at the cost of larger embedding and output projection matrices. Compression gains naturally vary across languages and domains.[^1]
 
 ### Packed documents need an attention boundary
 
-Pretraining packs documents into long sequences for utilization. The report applies a document mask so a token cannot read an unrelated earlier document in the same packed sequence. Causality and document isolation are two separate tests: a key must be no later than the query **and** belong to the same document. The authors find little effect in ordinary pretraining but consider the boundary important for long-context training.[^1]
+Pretraining packs multiple documents into long sequences to keep GPUs full. To prevent tokens from attending across unrelated documents inside the same packed sequence, the report enforces a document mask alongside causality: a query can only read a key that is earlier (or current) **and** inside the same document. While the authors see little effect during short-context pretraining, document isolation becomes important during long-context extension.[^1]
 
 <FocusCanvas size="figure" label="An eight-position toy sequence packs documents A and B. Each query reads only earlier or current keys from its own document, never the other packed document.">
   <SourceFigure id="figure-2" minWidth={560} src="/figures/model-studies/llama-3/packed-document-mask.svg" alt="An eight-position toy sequence packs documents A and B. Each query reads only earlier or current keys from its own document, never the other packed document.">
@@ -91,21 +85,19 @@ Pretraining packs documents into long sequences for utilization. The report appl
   </SourceFigure>
 </FocusCanvas>
 
-In Figure 2, B1 reads B0 and B1, not A0 through A3, even though document A occurs earlier. The figure describes the reported pretraining boundary, not a verified mask for every later training or serving stage.[^1]
+In [Figure 2](#figure-2), token B1 attends to B0 and B1 while masking out A0 through A3 even though document A appears earlier in the packed sequence. This reflects the reported pretraining boundary; later fine-tuning or serving stacks may handle packing differently.[^1]
 
 ## Training: quality and curriculum at scale
 
 ### Pretraining and long-context extension
 
-The report describes filtering, deduplication, quality classifiers, data-mixture experiments, and deliberate increases in useful code and reasoning data. Its detailed 405B run uses about 15.6T tokens and changes the mixture during training. Treat these as family-level design evidence; the exact mixture and a complete reproducible dataset are not released.[^1]
+Pretraining relies heavily on data curation: URL and document deduplication, frequent-line removal, heuristic filters, model-based quality classifiers, and mixture experiments that deliberately upweight code and reasoning data. The detailed 405B run consumes roughly 15.6T tokens and shifts its mixture over time, landing near 50% general knowledge, 25% math and reasoning, 17% code, and 8% multilingual text. Treat these numbers as family-level design guidance; the underlying corpus and exact 8B sampling schedule are not released.[^1]
 
-The pipeline combines URL and document deduplication, frequent-line removal, heuristics and model-based quality signals. Its coarse final mixture is about 50% general knowledge, 25% mathematical/reasoning data, 17% code and 8% multilingual data. Those broad categories are a report-level summary of a changing mixture, not a downloadable corpus or a complete 8B sampling recipe.[^1]
-
-Long context is trained rather than obtained merely by changing a configuration limit. For 405B, the report describes six context-extension stages from 8K to 128K, using about 800B additional training tokens. Progress checks include both short-context recovery and long-context retrieval. It uses a larger RoPE base and a staged recipe, not the claim that positional extrapolation alone guarantees useful 128K reasoning.[^1]
+Long context is earned through training rather than toggled in a config file. For 405B, the report runs six context-extension stages from 8K up to 128K using roughly 800B additional tokens and a larger RoPE base frequency, monitoring both short-context retention and long-context retrieval at each stage.[^1]
 
 ### Post-training is a repeated data-improvement loop
 
-The report’s post-training system alternates SFT and DPO rounds. It trains a reward model on preference data, samples candidate responses from the latest policy, ranks them, and uses selected responses for supervised training. It also builds capability-specific synthetic data for coding, mathematics, multilingual tasks, tool use, and long context.[^1]
+Post-training alternates SFT and DPO in a closed loop: a reward model trained on preference data scores candidate generations from the current policy, rejection sampling selects strong targets for supervised fine-tuning, and specialized synthetic pipelines add coverage for coding, math, multilingual tasks, tool use, and long context.[^1]
 
 <FocusCanvas size="diagram" label="Original Llama 3 post-training loop: preference data trains a reward model and supplies DPO; ranked generations and specialized data supply SFT; improved policies seed later candidate rounds.">
 <SourceFigure id="figure-3" src="/figures/model-studies/llama-3/report-posttraining.png" alt="Original Llama 3 post-training loop: preference data trains a reward model and supplies DPO; ranked generations and specialized data supply SFT; improved policies seed later candidate rounds." minWidth={850}>
@@ -119,22 +111,18 @@ The report’s post-training system alternates SFT and DPO rounds. It trains a r
 </SourceFigure>
 </FocusCanvas>
 
-In [Figure 3](#figure-3), preference data has two roles: training the reward
-model and supplying DPO comparisons. Rejection sampling creates supervised
-targets rather than performing a policy update itself. The return arrow from
-the best prior policy supplies candidates for the next round, which is why
-this is an iterative system rather than a single instruction dataset.[^1]
+In [Figure 3](#figure-3), preference data plays two roles: training the reward model and supplying DPO comparisons. Rejection sampling curates better supervised targets rather than updating policy weights directly, while the return arrow feeds the best policy back into candidate generation for the next round.[^1]
 
-The report repeats this process for **six rounds**, collecting new preferences and synthetic targets from improving policies. Rejection sampling typically generates 10 to 30 responses per prompt and uses the reward model to select a target. Quality and difficulty are balanced rather than simply deleting every hard example that fails a judge: the coding-data discussion reports that overly stringent filtering initially removed challenging prompts and hurt downstream performance.[^1]
+The team runs **six rounds** of this loop, gathering fresh preferences and synthetic data as the model improves. Rejection sampling typically draws 10 to 30 responses per prompt and picks winners with the reward model. Filtering balances quality against difficulty: in coding data, overly strict filtering initially discarded hard prompts and hurt downstream performance.[^1]
 
-The official card reports **over 25M synthetic fine-tuning examples** for the family, in addition to public instruction data. That is an example count, not a disclosed token count or proof that every checkpoint consumed an identical subset.[^2]
+Across the family, the official card reports **over 25M synthetic fine-tuning examples** alongside public instruction data, without disclosing token counts or per-checkpoint splits.[^2]
 
 <details>
 <summary>Why rejection sampling and DPO solve different problems</summary>
 
-Rejection sampling turns a candidate pool into better supervised targets. DPO uses preferred and rejected responses to optimize relative preference against a reference model. One chooses training answers; the other updates the policy with a preference objective. Iteration matters because candidates, reward quality, and failure cases change as the policy improves.[^1]
+Rejection sampling upgrades the supervised training targets by picking the strongest responses from a candidate pool, whereas DPO updates policy weights directly using preferred-versus-rejected pairs relative to a reference model. Iterating matters because the candidate pool, reward accuracy, and failure modes shift as the policy improves.[^1]
 
-The card uses RLHF as an umbrella description. The report names DPO in the assistant-training recipe. This does not establish that the released text checkpoints used an online PPO or GRPO rollout loop.[^1][^2]
+Although the model card uses RLHF as an umbrella term, the report specifies DPO for assistant alignment rather than an online PPO or GRPO rollout loop.[^1][^2]
 
 </details>
 
@@ -146,56 +134,55 @@ The card uses RLHF as an umbrella description. The report names DPO in the assis
 | SFT | Cross-entropy on response targets; prompt tokens are excluded from the loss. | Selected generations and capability-specific synthetic data supply many targets. |
 | DPO | Chosen/rejected response comparisons relative to a reference model. | Special header and termination tokens are excluded from both responses' preference loss. |
 
-The reported DPO recipe sets β to 0.1 and adds a chosen-response negative-log-likelihood term with coefficient 0.2. The first modification avoids formatting-token behavior such as repetition or premature endings; the extra NLL term maintains desired formatting and chosen-response likelihood. These are details of the report's alignment recipe, whose defaults largely describe the largest model, not an independently inspected exact 8B training job.[^1]
+The reported DPO setup sets <MathExpression tex="\beta = 0.1" /> and adds a chosen-response negative-log-likelihood term weighted by 0.2. Masking special tokens prevents formatting artifacts such as repetition or premature termination, while the extra NLL term preserves formatting and chosen-response likelihood. As elsewhere in the report, these defaults primarily describe the 405B recipe rather than an independently inspected 8B run.[^1]
 
-Only recent batches are used for DPO, while the reward model uses all available preference data. The report found DPO more economical and better on certain instruction-following measures than explored PPO runs. That is a bounded result, not proof that DPO always beats online RL.[^1]
+DPO trains only on recent preference batches, whereas the reward model uses all accumulated preference data. In the authors' comparisons, DPO proved cheaper and stronger on several instruction-following metrics than explored PPO runs, a practical result for this setup rather than a universal claim against online RL.[^1]
 
 </details>
 
 <details>
 <summary>Preserving long-context behavior through post-training</summary>
 
-Synthetic QA targets are created from short chunks but trained with the full long source; hierarchical summaries and repository-level code tasks supply additional long-context examples. About 0.1% of the mixed SFT **examples** are synthetic long-context data, not 0.1% of tokens. Table 7 lists their much longer average contexts. Good long-context SFT allows the authors to use short preference examples without losing tested long-context performance; this does not make long-context alignment automatic.[^1]
+Synthetic QA pairs are generated from short chunks but trained with the full long document in context, complemented by hierarchical summaries and repository-level code tasks. Only about 0.1% of SFT **examples** are synthetic long-context data, though Table 7 shows their average lengths are much larger, so their token share is substantially higher. Pairing that long-context SFT mix with short preference data preserved tested long-context performance without requiring full-length preference pairs.[^1]
 
 </details>
 
 ## Inference: base models and assistants need different interfaces
 
-A pretrained model continues text. An Instruct model expects the appropriate conversation format, role markers, turn endings, and any tool interfaces. Serving it as plain completion text can change behavior. Tool competence also depends on external tool definitions, execution, and error handling; it is not autonomous action supplied by the weights alone.[^1][^2]
+A pretrained checkpoint continues raw text, while an Instruct checkpoint expects its specific chat template, role headers, turn-ending tokens, and tool schemas. Serving an Instruct model as plain completion text degrades behavior, and tool use still relies on an external harness to define, execute, and validate tool calls.[^1][^2]
 
-The inspected library path projects Q, K, and V, applies rotary positions, updates the KV cache, computes causal attention, and adds attention and FFN outputs to the residual stream. Its eager path expands shared KV heads for the attention computation. That expansion is an implementation view, not evidence that persistent storage needs to duplicate every KV head.[^4]
+In the inspected Transformers code, attention projects Q, K, and V, applies RoPE, updates the KV cache, and computes causal attention before adding attention and FFN outputs back to the residual stream. The eager implementation expands shared KV heads to match the 32 query heads during matrix multiplication, a temporary compute view that leaves the persistent KV cache at 8 heads.[^4]
 
-For deployment, compare the 8B and 70B variants under the same task, prompt, context distribution, precision, and hardware. A 405B result cannot predict the latency or quality of an 8B service.
+For deployment, benchmark 8B and 70B directly on your own prompts, context lengths, precision, and hardware, since 405B measurements cannot predict 8B latency or quality.
 
 <details>
 <summary>405B systems details are not an 8B serving recipe</summary>
 
-The largest run combines tensor parallelism across weights, pipeline parallelism across layers, context parallelism across sequence positions and fully sharded data parallelism. These address different axes of scale, not four synonyms for splitting the model.[^1]
+The 405B training run combines four distinct parallelism axes: tensor parallelism across weights, pipeline parallelism across layers, context parallelism across sequence positions, and fully sharded data parallelism across replicas.[^1]
 
-The serving discussion places BF16 405B on 16 H100 GPUs with tensor and pipeline parallelism. Its FP8 path quantizes most FFN weights and activations while leaving attention and the first and last layers unquantized; calibrated row-wise scales mitigate outliers. The authors check response-quality distributions as well as benchmark averages because aggregate scores can hide corrupted generations. Those experiments do not establish 8B latency or memory on another backend.[^1]
+For serving, the report places BF16 405B across 16 H100 GPUs using tensor and pipeline parallelism. Its FP8 path quantizes most FFN weights and activations with calibrated row-wise scales to handle outliers while keeping attention and the first and last layers in higher precision. The authors inspect full response-quality distributions alongside benchmark averages because mean scores can mask corrupted outputs. Treat these findings as 405B systems evidence rather than an 8B serving benchmark.[^1]
 
 </details>
 
 ## Evidence: capability is broader than one leaderboard
 
-The official card’s **base-model** evaluation is a useful reminder that the release is not a uniform score increase. On five-shot MMLU, both April Llama 3 8B and Llama 3.1 8B score 66.7. On three-shot chain-of-thought BIG-Bench Hard, the scores are 61.1 and 64.2. On seven-shot CommonSenseQA, they are 72.6 and 75.0. These are the card’s internal evaluation conditions, not our replications.[^2]
+The official card's **base-model** numbers show that Llama 3.1 8B is a targeted refinement rather than a uniform jump over April Llama 3 8B. Five-shot MMLU stays at 66.7 for both, while three-shot chain-of-thought BIG-Bench Hard rises from 61.1 to 64.2 and seven-shot CommonSenseQA rises from 72.6 to 75.0 under Meta's internal evaluation harness.[^2]
 
-The report supplies wider evaluation of instruction following, coding, multilingual quality, long context, tool use, and safety. Those outcomes reflect combined data, architecture, scale, and post-training. They do not isolate GQA or the larger tokenizer as the cause.[^1]
+Broader evaluations across instruction following, coding, multilingual tasks, long context, tool use, and safety reflect the combined effect of data, scale, architecture, and post-training rather than isolating GQA or the 128K tokenizer on their own.[^1]
 
-The most transferable evidence is the workflow: evaluate across capabilities, use targeted data to address weaknesses, and keep short-context performance in view while extending long context.
-
+The clearest takeaway is methodological: evaluate across capabilities, target weak areas with curated data, and keep checking short-context quality while extending context length.
 
 ## Limitations and open questions
 
-The full corpus, exact mixtures, and checkpoint-specific post-training data are not released. Detailed 405B recipes should not be treated as fully specified 8B recipes. The gated checkpoint configuration was not accessed in this review. Long context increases available evidence and cost; it does not guarantee reliable reasoning over every token. Eight supported languages are a bounded support statement, not universal multilingual reliability. Safety tuning does not eliminate hallucination, bias, or prompt-injection risk.[^1][^2]
+The full pretraining corpus, exact mixtures, and checkpoint-specific post-training sets remain undisclosed, and detailed 405B recipes cannot be assumed identical to 8B. The gated Hugging Face checkpoint config was not directly inspected. Long context expands what fits in a prompt at real memory cost without guaranteeing reliable reasoning over every token; eight supported languages define a clear boundary rather than universal multilingual coverage; and safety tuning reduces but never eliminates hallucination, bias, or prompt-injection risks.[^1][^2]
 
-The Community License includes attribution, acceptable-use, and other conditions, including a separate permission requirement for certain very large services. Check the actual license for a proposed use rather than treating public availability as unrestricted permission.[^3]
+The Community License carries attribution, acceptable-use, and scale-based permission conditions for very large services, so review the license directly before commercial deployment.[^3]
 
 ## Lessons and related models
 
-**A strong model is a maintained training system.** Llama 3.1 makes the data, evaluation, and alignment loop as important to study as the decoder.
+**A strong model is a maintained training system.** Llama 3.1 shows that data curation, evaluation, and iterative alignment deserve as much study as the decoder block itself.
 
-**Efficiency is multidimensional.** GQA reduces KV storage; tokenizer compression reduces positions; neither removes long-context serving costs.
+**Efficiency is multidimensional.** GQA trims KV storage and a larger tokenizer trims sequence length, yet very long contexts remain expensive to serve.
 
 Compare [original LLaMA](/architectures/models/llama/) for the earlier dense recipe, [Mistral 7B](/architectures/models/mistral-7b/) for windowed attention, and [Gemma 3](/architectures/models/gemma-3/) for a different balance of local attention, distillation, and visual input.
 

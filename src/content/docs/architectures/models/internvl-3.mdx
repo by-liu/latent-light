@@ -1,7 +1,7 @@
 ---
 title: "InternVL 3"
 description: "Study dynamic tiles, visual token compression, joint multimodal pretraining, mixed preference optimization and test-time selection."
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -41,14 +41,14 @@ code were checked October 10, 2026. No weights or benchmarks were executed.
 
 | Quantity | Scope and meaning |
 | --- | --- |
-| Total parameters: 8.1B | Report Table 1, including vision and language components. Dense, not an MoE model. |
-| Backbones | InternViT-300M-448px-V2.5 plus the Qwen2.5-7B base language model, not its instruct version. |
+| Total parameters: 8.1B | Report Table 1, including vision and language components (dense architecture). |
+| Backbones | InternViT-300M-448px-V2.5 plus the Qwen2.5-7B base language model (not its instruct version). |
 | Native pretraining: about 200B tokens | 50B pure language and 150B multimodal tokens under the reported 1:3 mixture. |
-| SFT: 21.7M samples | Conversation and task examples, not the pretraining token count. |
+| SFT: 21.7M samples | Conversation and task examples (counted by sample, separate from pretraining tokens). |
 | MPO: about 300K samples | Reported preference training set, generated using several SFT model sizes. |
 | Image interface: 448 × 448 tiles | Each yields 256 language input vectors after spatial reduction. |
-| Default spatial tile limit: 12, plus thumbnail | The selected configuration can add a thirteenth tile when tiling produces more than one. |
-| Decoder base position limit: 32,768 | Configuration also specifies dynamic RoPE scaling with factor two. Neither proves a measured long context quality or memory guarantee. |
+| Default spatial tile limit: 12, plus thumbnail | The selected configuration appends a thirteenth thumbnail tile whenever tiling produces more than one crop. |
+| Decoder base position limit: 32,768 | Configuration also enables dynamic RoPE scaling with factor 2 (effective long-context quality and memory still depend on workload). |
 | FLOPs and checkpoint accelerator hours | Not disclosed in the inspected report. |
 
 The report's 8.1B total and artifact dimensions are stronger evidence than the
@@ -70,101 +70,110 @@ identify the selected 24 layer, width 1,024 vision encoder rather than a
 </SourceFigure>
 </FocusCanvas>
 
-The card's preprocessing example chooses a grid by aspect ratio, with an area
-rule to break ties. It resizes the image to that grid, crops its 448 × 448 tiles,
-and appends a resized global thumbnail when there is more than one tile. RGB
-conversion, bicubic tile resizing and ImageNet normalization prepare the
-actual tensor inputs. This is discrete tiling, not Qwen2-VL's arbitrary
-rectangular patch grid.[^artifact]
+To preserve fine detail without feeding thousands of raw patches per crop,
+InternVL 3 splits an image into discrete 448 × 448 tiles and compresses each
+tile by 4× before it reaches the language model ([Figure 1](#figure-1)). The
+card's preprocessing example selects a grid by aspect ratio (with an area rule
+to break ties), resizes the image to that grid, crops the tiles, and appends a
+resized global thumbnail whenever more than one tile is created. RGB
+conversion, bicubic resizing, and ImageNet normalization prepare the tensor
+inputs. Unlike Qwen2-VL's arbitrary rectangular patch grids, InternVL 3 relies
+on fixed-size square tiles.[^artifact]
 
-InternViT uses 14 pixel patches and learned image positions. The released
-model removes the class feature, reshapes the 1,024 patch features spatially,
-and applies a reduction called pixel_shuffle in code, implementing spatial
-unshuffle here. Four neighbors become one feature of width 4,096. LayerNorm
-and a two layer GELU MLP map that to the language width of 3,584.[^artifact][^code]
+Inside each tile, InternViT uses 14-pixel patches and learned image positions.
+The model drops the class token, reshapes the 1,024 patch features into a 2D
+grid, and applies a 2 × 2 spatial unshuffle (called `pixel_shuffle` in code)
+that folds four neighboring patches into a single 4,096-dimensional vector.
+LayerNorm and a two-layer GELU MLP then project that vector to the language
+model's width of 3,584.[^artifact][^code]
 
-The decoder has 28 layers, 28 query heads and four key and value heads,
-with RMSNorm, SiLU gated FFNs and rotary positions. The selected wrapper inserts
-the projected vectors at image context positions; there is no separate decoder
-cross attention block for reading tiles.[^artifact][^code]
+The Qwen2.5-7B decoder has 28 layers, 28 query heads, and 4 key-value heads,
+with RMSNorm, SiLU-gated FFNs, and rotary positions. Projected visual vectors
+replace image placeholder tokens directly in the decoder sequence, with no
+separate cross-attention layers.[^artifact][^code]
 
 ### A tile budget you can calculate
 
-For an **896 × 896 pixel image**, the inspected example's tie rules choose
-a 2 × 2 grid under the default maximum of 12. Four local tiles plus the
-thumbnail produce **1,280 visual tokens**, with two additional image boundary
-positions before text and chat formatting. This is a derivation from the
-example and configuration, not an executed processor count.[^artifact][^code]
-
+Because every 448 × 448 tile shrinks by a factor of four spatially, the visual
+token budget scales linearly with the number of tiles
+([Equation (1)](#equation-1)). For an **896 × 896 pixel image**, the card's
+tie-breaking rules pick a 2 × 2 grid under the default limit of 12; appending
+the global thumbnail yields 5 tiles, or **1,280 visual tokens** plus two image
+boundary markers before chat formatting.[^artifact][^code]
 
 <MathExpression display number="1" tex="N_{\mathrm{visual}}=N_{\mathrm{tiles}}\,(448/14)^2(0.5)^2=256N_{\mathrm{tiles}}" />
 
-In Equation (1), tile count includes the thumbnail if present. The default
-maximum can therefore produce <MathExpression tex="13 \times 256 = 3,328" /> visual tokens for one
-image, not 12 × 256. Higher tile limits are an explicit cost and quality choice.
-They increase both encoder work and decoder context use.[^artifact][^code]
+In [Equation (1)](#equation-1), <MathExpression tex="N_{\mathrm{tiles}}" />
+includes the thumbnail whenever an image splits into multiple tiles. Under the
+default cap of 12 local tiles, a single image can therefore consume up to
+<MathExpression tex="13 \times 256 = 3,328" /> visual tokens. Raising the tile
+limit preserves finer detail at the direct cost of more encoder compute and
+longer decoder context.[^artifact][^code]
 
 ## Video and positions
 
-The selected usage example samples frames evenly, applies the same image
-preprocessing per frame, and labels each frame in the text prompt. Its eight
-frame demonstration uses one tile per frame, for **2,048 visual tokens**, plus
-eight boundary pairs and frame label text. It is not Qwen's two frame tube
-encoder or an audio model. More frames or more tiles multiply context cost;
-sparse frames can miss short events.[^artifact]
+For video, the usage example samples frames evenly, runs the same per-frame
+image preprocessing, and tags each frame in the text prompt. Its eight-frame
+demonstration uses one tile per frame (**2,048 visual tokens**) plus eight
+boundary pairs and frame-label text. Unlike Qwen2-VL's two-frame 3D tube
+encoder, InternVL 3 treats video as a sequence of image frames (with no native
+audio encoder): adding frames or tiles multiplies context cost, while sparse
+sampling can miss brief events.[^artifact]
 
-The report also introduces **Variable Visual Position Encoding, or V2PE**.
-Text positions advance by one, while each visual position advances by a
-selected fractional increment. Training samples the increment per image from
-one down to 1/256. For 256 visual positions, an increment of 1/4 contributes
-64 rather than 256 to accumulated position numbering. This does **not** remove
-visual vectors, attention work or key and value cache entries.[^report]
+The report also introduces **Variable Visual Position Encoding (V2PE)** to keep
+long visual sequences from rapidly exhausting the language model's rotary
+position range. Text tokens advance position IDs by 1, while visual tokens
+advance by a fractional increment sampled between 1 and 1/256 during training.
+For 256 visual tokens, an increment of 1/4 advances the position index by 64
+instead of 256. Crucially, V2PE compresses only the rotary coordinate span: it
+does **not** remove visual vectors, attention FLOPs, or KV cache entries.[^report]
 
-The evidence boundary is important: all report results outside its V2PE
-ablation use increment **one**. The inspected default chat wrapper does not
-construct fractional image position indices; its forward method can accept
-position IDs, but that is not proof of a complete V2PE deployment path.
-Treat fractional positions as a reported training and ablation technique,
-not an automatically active inference feature.[^report][^code]
+Keep the deployment boundary in mind: every report table outside the V2PE
+ablation uses increment **1**, and the inspected default chat wrapper does not
+construct fractional image position IDs (even though the underlying `forward`
+method accepts custom `position_ids`). Treat V2PE as a reported training and
+ablation technique rather than an automatically active chat default.[^report][^code]
 
-For a tiny example, assume one text position at zero followed by four visual
-vectors and another text position. Exclude image boundary tokens to isolate
-the recurrence:[^report]
+To see how V2PE shifts coordinates, consider one text token at index 0 followed
+by four visual vectors and another text token (omitting image boundary tokens):[^report]
 
 | Increment | Four visual coordinates | Next text coordinate | Visual sequence positions |
 | --- | --- | --- | --- |
 | One | 1, 2, 3, 4 | 5 | 4 |
 | One quarter | 0.25, 0.5, 0.75, 1 | 2 | 4 |
 
-This is an illustrative calculation of V2PE, not the default chat wrapper's
-output. Fractional positions compress the coordinate span while leaving all
-four visual vectors and their cache entries in place.
+Fractional increments compress the rotary coordinate span while keeping all
+four visual vectors and their KV cache entries intact.
 
 ## Native multimodal pretraining
 
-Native here describes joint optimization during this run, **not training every
-component from scratch**. Vision and language start from pretrained base
-models; the MLP is randomly initialized. All components update together on
-the mixture of captions, visual questions, OCR, documents, videos, GUI and
-spatial examples plus pure language content.[^report]
+Here, "native" means optimizing all components jointly during multimodal
+pretraining rather than training from random weights: the vision and language
+backbones start from pretrained checkpoints while only the MLP connector is
+randomly initialized. Updating vision, connector, and language weights together
+on captions, VQA, OCR, documents, video, GUI, spatial data, and pure text lets
+all three modules co-adapt from the start.[^report]
 
-The loss is autoregressive prediction on **text targets**. Visual vectors
-condition that prediction but are not themselves reconstruction targets.
-Gradients still flow through the visual encoder. The report gives a length
-weighting rule between pure token and pure sample averaging:[^report]
+The objective is standard autoregressive next-token prediction over **text
+targets** only; visual vectors condition the decoder without being reconstructed
+themselves, while gradients still flow back through InternViT. To keep long
+responses from dominating the loss without weighting short and long samples
+identically, the report applies a square-root length weighting
+([Equation (2)](#equation-2)):[^report]
 
 <MathExpression display number="2" tex="\mathcal{L}_{\mathrm{text}}=-\sum_{i\in\mathrm{text\ targets}}l^{-1/2}\log p_\theta(x_i\mid x_{\lt i})" />
 
-Here, <MathExpression tex="l" /> counts tokens whose losses are computed in that sample, not its total
-visual and text context length. Compared with unweighted token sums, this
-reduces the dominance of long responses; compared with dividing by <MathExpression tex="l" />, it
-does not give every sample exactly equal total weight. Batch normalization and
-packing still matter when implementing this objective.[^report]
+Here, <MathExpression tex="l" /> counts only the supervised text target tokens
+in that sample (not the visual prefix). Compared with unweighted token sums,
+<MathExpression tex="l^{-1/2}" /> tempers the influence of very long responses;
+compared with dividing by <MathExpression tex="l" />, it avoids giving every
+short answer the same weight as a long passage. Batch normalization and
+sequence packing still matter when implementing this objective.[^report]
 
-The authors select the 1:3 language to multimodal ratio through experiments
-under a fixed total budget. The lesson is balance, not that this ratio is
-optimal for every dataset. The report does not expose the complete original
-optimizer and data mixture recipe for independent reproduction.[^report]
+The authors chose the 1:3 language-to-multimodal ratio empirically under a
+fixed compute budget to balance text and vision capabilities (the report does
+not disclose the full optimizer and data mixture recipe needed for exact
+reproduction).[^report]
 
 <FocusCanvas size="diagram" label="InternVL2-8B controlled training ablation comparing native multimodal pretraining and the conventional alignment recipe, before and after SFT.">
 <SourceFigure id="figure-2" src="/figures/model-studies/internvl-3/native-pretraining-ablation.webp" alt="InternVL2-8B controlled training ablation comparing native multimodal pretraining and the conventional alignment recipe, before and after SFT." minWidth={900}>
@@ -178,38 +187,40 @@ optimizer and data mixture recipe for independent reproduction.[^report]
 </SourceFigure>
 </FocusCanvas>
 
-Figure 2 is a **controlled InternVL2-8B experiment**, not a direct leaderboard
-comparison of the selected InternVL3-8B checkpoint. Section 3.14 keeps its
-architecture, initialization and data unchanged while replacing the MLP
-alignment warmup with native multimodal pretraining. The pretrained native
-model approaches the conventional SFT baseline on most tasks; subsequent SFT
-adds gains in the tested settings. The axis is benchmark-normalized and starts
-at 0.4, so bar lengths are not raw accuracies or comparable absolute task
-difficulties.[^report]
+[Figure 2](#figure-2) shows a **controlled InternVL2-8B ablation** (rather
+than a leaderboard chart for InternVL3-8B). Section 3.14 holds architecture,
+initialization, and data fixed while swapping the conventional MLP alignment
+warmup for native multimodal pretraining. The natively pretrained model nearly
+matches the conventional SFT baseline before SFT even starts, and adding SFT
+pushes performance higher across most tasks. Note that the y-axis is
+benchmark-normalized and starts at 0.4, so bar heights reflect relative gains
+rather than raw accuracies.[^report]
 
 <details>
 <summary>Training throughput is a separate systems claim</summary>
 
-The report uses InternEVO to shard the vision, connector and language components
-with data, tensor, sequence and pipeline parallelism. Different modality mixes
-create uneven work across those components, so coordinated sharding matters.
-The authors report 50% to 200% higher training throughput under comparable
-compute conditions. This is a family level training infrastructure claim,
-not an 8B serving latency measurement or a reproduced benchmark.[^report]
+The report uses InternEVO to shard vision, connector, and language components
+with data, tensor, sequence, and pipeline parallelism. Because varying modality
+mixes create uneven load across components, coordinated sharding matters: the
+authors report 50% to 200% higher training throughput under comparable compute
+conditions (a family-level training-systems result rather than an 8B serving
+latency benchmark).[^report]
 
 </details>
 
 ## SFT and Mixed Preference Optimization
 
-SFT expands the task mixture to 21.7M examples and uses random JPEG compression,
-length weighting and multimodal packing. The report describes the stage at
-family level rather than exhaustively enumerating every release's frozen
-parameter groups. A repository script named second finetune starts from the
-already released model, so its frozen vision setting must not be retroactively
-presented as the original SFT training run.[^report][^recipe]
+SFT expands the task mixture to 21.7M examples using random JPEG compression,
+length weighting, and multimodal packing. The report summarizes SFT at the
+family level without listing exact frozen-parameter groups for every release;
+note that the repository's `second_finetune` script starts from an already
+released checkpoint, so its frozen-vision flag reflects downstream finetuning
+rather than the original SFT stage.[^report][^recipe]
 
-MPO adds fixed chosen and rejected responses. It combines three objectives:
-[^report]
+Mixed Preference Optimization (MPO) trains on collected chosen and rejected
+response pairs by combining three complementary signals
+([Equation (3)](#equation-3)): relative preference ordering, individual
+response quality, and standard generation likelihood on the chosen answer.[^report]
 
 <MathExpression display number="3" tex="\mathcal{L}_{\mathrm{MPO}}=w_p\mathcal{L}_{\mathrm{DPO}}+w_q\mathcal{L}_{\mathrm{BCO}}+w_g\mathcal{L}_{\mathrm{LM}}" />
 
@@ -217,17 +228,17 @@ MPO adds fixed chosen and rejected responses. It combines three objectives:
   policy, learning their ordering.
 - **BCO** separately classifies the relative quality of each response, using
   a moving reward shift for stability.
-- **Language modeling** preserves generation of the chosen response instead
-  of optimizing only a relative preference score.[^report]
+- **Language modeling** anchors generation probability on the chosen response
+  so optimization does not drift while widening the preference margin.[^report]
 
 <details>
 <summary>Preference ordering and individual quality are distinct losses</summary>
 
 Let <MathExpression tex="\pi_0" /> be the initial SFT reference policy and
 <MathExpression tex="\pi_\theta" /> the policy being updated. For a prompt
-<MathExpression tex="x" />, chosen response <MathExpression tex="y_c" /> and
-rejected response <MathExpression tex="y_r" />, the report uses the following
-reference relative reward and loss forms:[^report]
+<MathExpression tex="x" />, chosen response <MathExpression tex="y_c" />, and
+rejected response <MathExpression tex="y_r" />, [Equation (4)](#equation-4)
+defines the reference-relative reward alongside the DPO and BCO objectives:[^report]
 
 <MathExpression display number="4" tex="
 \begin{aligned}
@@ -238,85 +249,78 @@ r_\theta(y\mid x)&=\beta\log\frac{\pi_\theta(y\mid x)}{\pi_0(y\mid x)},\\
 \end{aligned}
 " />
 
-Here, <MathExpression tex="\beta" /> scales the reference relative score,
-<MathExpression tex="\sigma" /> is the logistic sigmoid and
-<MathExpression tex="\eta" /> is BCO's moving reward shift. This page uses
-eta for that shift to avoid confusing it with the visual position increment.
-DPO can improve the margin between two responses without separately fixing
-their quality levels; BCO supplies that individual response signal. The
-reference policy in these losses is **not** the VisualPRM critic used later
-for test time selection.[^report]
+Here, <MathExpression tex="\beta" /> scales the reference-relative score,
+<MathExpression tex="\sigma" /> is the logistic sigmoid, and
+<MathExpression tex="\eta" /> is BCO's moving reward shift (written
+<MathExpression tex="\eta" /> here to avoid confusion with V2PE's positional
+increment). Because DPO can widen the margin between two responses even when
+both probabilities fall, BCO adds an absolute per-response quality signal. The
+reference policy <MathExpression tex="\pi_0" /> here is separate from the
+VisualPRM critic used later for test-time selection.[^report]
 
 </details>
 
-This is offline preference optimization on collected pairs, **not an online
-rollout algorithm such as PPO or GRPO**. The selected card identifies an
-Instruct predecessor. The published 8B MPO script starts from that predecessor,
-updates vision, MLP and language components, and sets one epoch, total batch
-256, learning rate <MathExpression tex="2\times10^{-7}" />, weight decay 0.05, 3% warmup and cosine
-decay. It specifies DPO and BCO weights 0.8 and 0.2 plus generation regularization.
-These are inspected script settings, not a verified execution log.[^artifact][^recipe]
+MPO is offline preference optimization on pre-collected pairs rather than an
+online rollout algorithm such as PPO or GRPO. The published 8B MPO script
+starts from the Instruct predecessor, updates vision, MLP, and language
+components together, and specifies one epoch, global batch 256, learning rate
+<MathExpression tex="2\times10^{-7}" />, weight decay 0.05, 3% warmup, cosine
+decay, and DPO/BCO weights of 0.8 and 0.2 alongside generation
+regularization.[^artifact][^recipe]
 
-The report's MPO set has about 300K examples, using responses generated by
-the 8B, 38B and 78B SFT models. These are collected preference examples,
-not evidence that the current policy performs fresh online rollouts at every
-training step.[^report] The public MMPR-v1.2 card checked
-today describes a later, roughly 3M sample collection for InternVL 3.5. The
-same dataset name does not establish byte for byte access to the 300K historical
-subset or prove that later training settings match this release.[^report][^data]
+The report's MPO dataset contains roughly 300K preference pairs generated by
+the 8B, 38B, and 78B SFT models.[^report] Note that the public MMPR-v1.2
+dataset card now describes a later ~3M-sample collection built for InternVL
+3.5, so the shared dataset name does not guarantee exact byte-for-byte access
+to the historical 300K subset.[^report][^data]
 
 ## Test-time selection and what is measured
 
-VisualPRM-8B scores intermediate solution steps by the probability of a positive
-correctness label, then averages step scores to rank complete solutions.
-Best of eight samples eight candidates and adds this separate critic. It
-spends more generation and scoring compute than one ordinary response;
-its gains are not a free architectural improvement.[^report]
+VisualPRM-8B scores intermediate reasoning steps by the probability of a
+positive correctness label, then averages those step scores to rank complete
+solutions. Best-of-8 samples eight candidate answers and adds this separate
+critic model, trading extra generation and scoring compute for higher accuracy
+rather than changing the base single-pass model.[^report]
 
 | Evidence | Selected result and condition |
 | --- | --- |
-| 8B, single response, Table 2 | MMMU 62.7; MathVista 71.6. With VisualPRM best of eight: 66.0 and 75.2. |
+| 8B, single response, Table 2 | MMMU 62.7; MathVista 71.6. With VisualPRM best-of-8: 66.0 and 75.2. |
 | 8B, Table 3 | DocVQA test 92.7; TextVQA validation 80.2; OCRBench 880. Scores use different metrics and scales. |
-| 8B, video Table 8 | Video-MME 66.3 without subtitles and 68.9 with subtitles. The report tests 16, 32, 48 and 64 frames and reports the maximum. |
-| MPO ablation, Table 13 | Selected 8B reasoning average 41.4 to 44.3; MathVista 67.4 to 71.6. This compares SFT and MPO variants. |
+| 8B, video Table 8 | Video-MME 66.3 without subtitles and 68.9 with subtitles. The report tests 16, 32, 48, and 64 frames and reports the maximum. |
+| MPO ablation, Table 13 | Selected 8B reasoning average 41.4 to 44.3; MathVista 67.4 to 71.6 (comparing SFT vs. MPO). |
 
-Video-MME results are therefore not an eight frame serving benchmark.
-Likewise, the native pretraining experiment is conducted on an InternVL2-8B
-system with controlled architecture, initialization and data, not a clean
-ablation of every difference in the final InternVL 3 model.[^report]
+Because Video-MME takes the best score across 16 to 64 frames, it reflects a
+heavier multi-frame budget than the eight-frame usage example. Similarly,
+V2PE's Table 12 evaluates the **pretrained 8B model** (before MPO): its overall
+score moves from 75.2 without V2PE to 75.9 at increment 1/4, then drops to 75.0
+at 1/256, showing that aggressive positional compression is not monotonically
+better and does not shrink the physical KV cache.[^report]
 
-V2PE's Table 12 uses the **pretrained 8B model**, not the post MPO artifact.
-Its overall score changes from 75.2 without V2PE to 75.9 with increment 1/4,
-but 1/256 scores 75.0. More positional compression is not monotonically
-better, and the reported index benefit is not physical cache compression.
-[^report]
+The report also checks pure language retention after multimodal training.
+Table 11 gives InternVL3-8B **77.3 MMLU** versus 74.2 for Qwen2.5-7B-Chat,
+while coding benchmarks dip: **78.1 HumanEval** versus 82.3 and **69.3 MBPP**
+versus 74.3. Because those checkpoints have different post-training histories,
+maintaining general language strength does not guarantee uniform gains on every
+text task.[^report]
 
-The report also checks language capabilities after multimodal training.
-Table 11 gives the 8B model **77.3 MMLU** versus 74.2 for its Qwen2.5-7B
-Chat comparison, but **78.1 HumanEval** versus 82.3 and **69.3 MBPP** versus
-74.3. These are release comparisons with different training histories, not
-controlled proof that multimodal data causes each change. Maintaining
-language capability does not mean uniformly improving every language task.[^report]
-
-MPO is not uniformly beneficial at every scale either: in Table 13's separate
-1B comparison, MathVista falls from 47.2 to 45.8 while the reasoning average
-rises from 24.6 to 25.1. That counterexample should not be hidden by the
-selected 8B model's average gain.[^report]
+MPO also varies by scale: in Table 13's 1B comparison, MathVista dips from
+47.2 to 45.8 even as the overall reasoning average edges up from 24.6 to 25.1,
+a useful reminder that preference gains at 8B do not appear identically at
+every model size.[^report]
 
 ## Limits and reusable lessons
 
-The checkpoint requires custom code in its documented Transformers workflow.
-Pin and inspect that code before granting trust. Its generation wrapper
-explicitly enables caching, despite a false use_cache field in the nested
-language configuration; reading one flag alone would misdescribe inference.
-No deployment or memory benchmark was run here.[^artifact][^code]
+Loading the checkpoint in Transformers requires custom remote code, so pin and
+inspect the revision before trusting it. Its `generate` wrapper explicitly
+enables KV caching even though `use_cache` is set to `false` in the nested
+language config, a good example of why reading one JSON field alone can mislead
+about inference behavior.[^artifact][^code]
 
-License metadata also needs care. The selected card labels the checkpoint
-Apache 2.0 but links to an unrelated Qwen 72B license. The actual selected
-Qwen2.5-7B backbone license is Apache 2.0; the vision card and repository
-identify MIT terms. This mismatch is disclosed rather than interpreted as
-unambiguous legal clearance for the combined artifact. Training sources
-retain their own terms.[^artifact][^license]
+License metadata also warrants a check. The model card tags the checkpoint
+Apache 2.0 but links to an unrelated Qwen 72B license; the actual Qwen2.5-7B
+backbone is Apache 2.0, while the InternViT vision backbone and InternVL
+repository carry MIT terms. Review the component licenses directly before
+production reuse.[^artifact][^license]
 
 The durable lesson is **separate representation, training feedback and
 inference budget**. Tiles retain detail, spatial reduction controls sequence

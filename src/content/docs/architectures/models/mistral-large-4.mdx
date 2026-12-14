@@ -1,0 +1,94 @@
+---
+title: Mistral Large 4
+description: A trillion-parameter multimodal MoE pairing dual attention-and-expert sparsity, a Pixtral vision encoder, and an embedded DSpark speculative draft head.
+lastUpdated: 2026-12-13
+---
+
+import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
+
+<ModelResources reportHref="https://mistral.ai/news/" modelHref="https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B" modelName="mistralai/Mistral-Large-4-1T-A52B" />
+
+Mistral Large 4 (codenamed *Le Chonk*) marks Mistral AI's move into trillion-parameter open-weight modeling, combining a 1.05T Mixture-of-Experts backbone with sparse long-context attention, native vision, and built-in speculative decoding.[^announcement][^card] Rather than shipping a pure research checkpoint and leaving inference engineering to downstream teams, the release packages FP8 and Blackwell-targeted NVFP4 weights alongside an embedded draft head designed for low-latency serving.[^serving]
+
+## Highlights
+
+- **Dual sparsity keeps compute bounded at 1T scale.** The 72-layer backbone holds roughly 1.05T total parameters yet activates only 49B to 52B per token (4 of 128 routed experts plus 1 shared expert), while Multi-head Latent Attention (MLA) and a DeepSeek Sparse Attention (DSA) indexer select up to 2,048 key positions per query across a 1M-token window.[^card][^arch]
+- **Native vision and configurable reasoning share one checkpoint.** A Pixtral-style vision encoder (~1.6B parameters) processes arbitrary image resolutions and aspect ratios alongside text in over 160 languages, while per-request reasoning effort (`low`, `medium`, `high`) lets callers trade latency for deeper multi-step traces.[^announcement][^card]
+- **Speculative decoding ships inside the weights.** An embedded DSpark draft head built from dense MLA draft layers accelerates autoregressive generation by up to roughly 2x without requiring a separately maintained draft model, paired with official FP8 (~1.06 TB) and NVFP4 (~610 GB) checkpoints.[^arch][^serving]
+
+For systems builders, Mistral Large 4 illustrates how frontier open-weight releases in late 2026 co-design architecture, quantization format, and speculative decoding together. That framing is our synthesis of the public release notes and model card rather than an isolated ablation from Mistral AI.
+
+Study scope: the open-weight release **Mistral-Large-4-1T-A52B** (previewed on Mistral Studio October 6, 2026; open weights published October 29, 2026 under the Mistral Ecosystem Open-Weight License). Public announcements, model card metadata, and serving documentation were inspected; no weights were downloaded or inference executed. Evidence checked December 13, 2026.
+
+## Model in numbers
+
+| Dimension | Value and scope |
+| --- | --- |
+| Release timeline | Public API preview via Mistral Studio on October 6, 2026; open weights released October 29, 2026.[^announcement] |
+| Parameters | Roughly 1.05T total; 49B to 52B active per token depending on whether embedding and output layers are counted.[^card] |
+| Backbone depth | 72-layer sparse Mixture-of-Experts decoder.[^card][^arch] |
+| Expert routing | 128 routed experts with top-4 active per token, plus 1 always-active shared expert.[^card][^arch] |
+| Attention and context | Up to 1,000,000 tokens using MLA, a DSA sparse indexer selecting up to 2,048 key positions per query, and YaRN-scaled RoPE.[^arch] |
+| Vision encoder | Native Pixtral-style vision encoder (~1.6B parameters) supporting variable image sizes and aspect ratios.[^card] |
+| Speculative decoding | Embedded DSpark draft head using dense MLA draft layers.[^arch][^serving] |
+| Official checkpoints | FP8 (~1.06 TB) and NVFP4 (~610 GB) optimized for NVIDIA Blackwell GPUs, with vLLM and SGLang support.[^serving] |
+| Training hardware | Trained from scratch on 3,800 NVIDIA Grace Blackwell GPUs in Mistral AI's European datacenters.[^announcement] |
+| License | Mistral Ecosystem Open-Weight License (modified MIT derivative permitting research, modification, and internal deployment; commercial agreement required for managed MaaS hosting).[^license] |
+| Undisclosed details | Exact pretraining token count, full dataset composition, per-layer hidden widths, and complete post-training RL compute ledgers are not publicly disclosed.[^announcement][^card] |
+
+## Dual sparsity across context and parameters
+
+Scaling a dense transformer to a trillion parameters and a million-token context hits two separate walls: feed-forward compute grows linearly with total parameter count, and attention compute and KV cache bandwidth grow with prompt length. Mistral Large 4 addresses both walls at once, as traced in [Figure 1](#figure-1).[^arch]
+
+<FocusCanvas size="wide" label="Mistral Large 4 multimodal intake, dual-sparsity 72-layer backbone, and embedded DSpark speculative draft head">
+<ModelFlow id="figure-1" title="Mistral Large 4: dual sparsity from multimodal intake to DSpark decoding" lanesJson='[{"label":"Multimodal and dual-sparsity forward path","note":"Each token passes through sparse context selection in attention and sparse expert selection in the feed-forward block before reaching the target head and embedded draft head.","steps":[{"label":"1. Multimodal intake","detail":"Text tokenizer across 160+ languages plus 1.6B Pixtral-style vision encoder for variable image resolutions"},{"label":"2. MLA + DSA sparse attention","detail":"Compressed KV cache via MLA with a DSA indexer selecting up to 2,048 key positions per query across 1M context","accent":true},{"label":"3. Granular MoE FFN","detail":"72-layer backbone routing each token to 4 of 128 routed experts plus 1 always-active shared expert"},{"label":"4. Target + DSpark head","detail":"Main output logits paired with embedded dense MLA draft layers for speculative multi-token decoding"}]}]' footer="Synthesized from Mistral Large 4 public model card and serving documentation; exact internal layer widths and routing hyperparameters remain undisclosed.">
+
+**Figure 1.** Dual sparsity and embedded speculative decoding in Mistral Large 4. Original synthesis from public release documentation.[^card][^arch]
+
+</ModelFlow>
+</FocusCanvas>
+
+On the feed-forward side, routing each token to 4 of 128 experts alongside 1 shared expert keeps per-token arithmetic close to a 50B-class dense model while preserving trillion-parameter storage capacity.[^card][^arch] Using the reported 52B upper active figure (inclusive of embeddings and output projections) and ~1.05T total parameters, [Equation (1)](#equation-1) captures the active parameter fraction per generated token:[^card]
+
+<MathExpression display number="1" tex="f_{\mathrm{active}} = \frac{N_{\mathrm{active}}}{N_{\mathrm{total}}} \approx \frac{52\text{B}}{1{,}050\text{B}} \approx 4.95\%" />
+
+Using the 49B non-embedding active figure yields roughly 4.67%. In practice, this ratio explains the central serving trade-off of large MoE systems: total memory footprint scales with the full 1.05T parameter store, while per-token FLOPs and weight-read bandwidth track only about one-twentieth of the model.
+
+On the context side, pairing Multi-head Latent Attention with a DeepSeek Sparse Attention indexer keeps million-token inference tractable. MLA compresses the persistent KV state into a low-rank latent representation, and the DSA indexer filters the history down to at most 2,048 relevant key positions per query instead of attending densely across all 1,000,000 tokens.[^arch] YaRN-scaled RoPE extends positional generalization out to the 1M-token ceiling.[^arch]
+
+## Vision, reasoning modes, and DSpark decoding
+
+Rather than bolting on vision as a separate post-hoc adapter, Mistral Large 4 integrates a ~1.6B-parameter Pixtral-style vision encoder that accepts arbitrary image dimensions and aspect ratios without forcing fixed square crops.[^card] Public release notes emphasize visual grounding on dense documents, interfaces, and charts alongside multilingual fluency across more than 160 languages, including all official European Union languages.[^announcement][^card]
+
+For test-time compute, the checkpoint unifies direct instruction following and extended reasoning behind a per-request effort control (`low`, `medium`, `high`), along with native function calling and strict JSON schema adherence.[^card] Because long reasoning traces multiply output token counts, decoding latency becomes the primary user-facing bottleneck. Shipping an embedded **DSpark** speculative draft head directly inside the checkpoint avoids the operational friction of pairing and version-matching a separate draft model: dense MLA draft layers propose candidate tokens that the main MoE backbone verifies in parallel, delivering reported speedups of up to nearly 2x while preserving the target distribution.[^arch][^serving]
+
+## Checkpoints, Blackwell NVFP4, and licensing
+
+A 1.05T model forces deployment teams to think immediately about memory capacity and interconnect bandwidth. Mistral AI published two primary official formats on Hugging Face alongside community GGUF builds, and [Figure 2](#figure-2) outlines how those formats map onto serving runtimes and licensing boundaries.[^serving][^license]
+
+<FocusCanvas size="wide" label="Mistral Large 4 checkpoint formats, Blackwell NVFP4 serving stack, and licensing boundary">
+<ModelFlow id="figure-2" title="From official checkpoints to production serving and license scope" lanesJson='[{"label":"Serving and governance pipeline","note":"Weight format selection determines cluster size, while the Mistral Ecosystem Open-Weight License distinguishes self-hosted internal use from commercial MaaS APIs.","steps":[{"label":"1. Checkpoint format","detail":"Official FP8 (~1.06 TB) for general multi-node clusters or NVFP4 (~610 GB) for native 4-bit NVIDIA Blackwell hardware","accent":true},{"label":"2. Runtime engine","detail":"vLLM or SGLang executing MLA + DSA sparse attention and embedded DSpark speculative drafting"},{"label":"3. Request controls","detail":"Caller selects low, medium, or high reasoning effort with native tool calling and strict JSON schemas"},{"label":"4. License boundary","detail":"Research, modification, and internal deployment permitted; managed Model-as-a-Service requires a commercial agreement"}]}]' footer="Reflects October 29, 2026 open-weight release artifacts and license terms; runtime throughput depends on hardware topology and batch size.">
+
+**Figure 2.** Deployment formats, runtime controls, and licensing boundaries for Mistral Large 4. Original synthesis from release and serving documentation.[^serving][^license]
+
+</ModelFlow>
+</FocusCanvas>
+
+The **FP8** checkpoint (~1.06 TB) fits standard multi-node Hopper or Blackwell deployments, while the **NVFP4** checkpoint (~610 GB) targets native 4-bit floating-point tensor cores on NVIDIA Blackwell GPUs (such as B200 nodes), cutting weight memory by more than 40% and enabling smaller serving topologies in vLLM and SGLang.[^serving]
+
+The **Mistral Ecosystem Open-Weight License** is a modified MIT derivative rather than an unrestricted permissive license. It grants broad rights for research, fine-tuning, modification, and internal enterprise deployment, but requires a separate commercial agreement for providers offering the model as a managed Model-as-a-Service (MaaS) API.[^license]
+
+## Reported capability profile and limits
+
+Mistral AI positions Mistral Large 4 around agentic software engineering, visual grounding, and regulated enterprise domains including defensive cybersecurity, finance, and law.[^announcement] Following post-preview reinforcement learning between the October 6 preview and the October 29 open-weight release, Mistral reported top open-weight results on agentic coding evaluations such as FrontierCode and Terminal-Bench, alongside strong reasoning and data-analysis performance on community suites such as LiveBench.[^announcement][^arch] Because this study has not executed the weights or reproduced those benchmark harnesses, those figures remain vendor- and community-reported rather than independently verified here.
+
+Several important details also remain undisclosed: Mistral AI has not published a full technical paper with exact pretraining token counts, complete dataset mixtures, per-layer attention head dimensions, or ablations separating the gains of MLA + DSA sparsity from post-preview RL.[^announcement][^card] Even with NVFP4 compression (~610 GB), hosting the model still requires multi-GPU server hardware well beyond single-workstation budgets, and the MaaS clause means cloud API providers must negotiate commercial terms before reselling hosted inference.[^serving][^license]
+
+The transferable lesson is architectural convergence around serving economics. At 1T scale, expert sparsity alone is no longer enough: long-context sparse attention (MLA + DSA), hardware-aligned 4-bit formats (NVFP4), and embedded speculative draft heads (DSpark) increasingly arrive as a single integrated design rather than separate post-release optimizations.
+
+[^announcement]: Mistral AI. [Mistral AI News](https://mistral.ai/news/), announcements covering the October 6, 2026 Mistral Studio preview and October 29, 2026 open-weight release of Mistral Large 4 (*Le Chonk*), including training on 3,800 NVIDIA Grace Blackwell GPUs in European datacenters.
+[^card]: Mistral AI. [Mistral-Large-4-1T-A52B model card](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B), documenting ~1.05T total / 49B to 52B active parameters, 72 layers, 128 routed top-4 plus 1 shared expert, 1M context, 1.6B Pixtral-style vision encoder, 160+ languages, and configurable reasoning effort.
+[^arch]: Public architectural notes and Hugging Face ecosystem documentation for [Mistral-Large-4-1T-A52B](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B), describing MLA KV compression, the DSA sparse indexer (up to 2,048 key positions per query), YaRN-scaled RoPE, and the embedded DSpark dense MLA draft head.
+[^serving]: Mistral AI and serving runtime documentation for [Mistral-Large-4-1T-A52B](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B), covering official FP8 (~1.06 TB) and Blackwell-targeted NVFP4 (~610 GB) checkpoints with vLLM and SGLang integration.
+[^license]: Mistral AI. Mistral Ecosystem Open-Weight License terms distributed with [mistralai/Mistral-Large-4-1T-A52B](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B), permitting research, modification, and internal deployment while requiring a commercial agreement for managed MaaS hosting.

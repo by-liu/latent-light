@@ -1,7 +1,7 @@
 ---
 title: Multimodal Integration
 description: Trace visual representations, token budgets and integration depth from pixels to language computation.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -68,15 +68,24 @@ lower accuracy.
 
 ## Count patches, merged tokens, and views separately
 
-For image height H, width W and square patch side P:
+For image height <MathExpression tex="H" />, width <MathExpression tex="W" />,
+and square patch side <MathExpression tex="P" />, [Equation (1)](#equation-1)
+gives the raw patch count and the merged token count when each
+<MathExpression tex="r \times r" /> patch neighborhood becomes one language
+token:
 
 <MathExpression display number="1" tex="N_{\mathrm{patch}}=\frac{H}{P}\frac{W}{P},\qquad N_{\mathrm{merged}}=\frac{N_{\mathrm{patch}}}{r^2}" />
 
-The first count assumes divisible dimensions with no padding or crops. The
-second assumes every r × r patch neighborhood becomes one output token.
-It is a local geometry calculation, not a complete processor specification.
-Actual models may add class tokens, delimiters, crops, frame grouping or
-different resamplers.[^vit][^qwen2]
+This assumes divisible dimensions without padding or extra crops; real
+processors also add class tokens, delimiters, or multi-crop tiles.[^vit][^qwen2]
+Compare how four studied VLMs turn an image into decoder tokens:
+
+| Model family | Connector / entry route | Typical visual token budget | Key tradeoff |
+| --- | --- | --- | --- |
+| [BLIP-2](/architectures/models/blip-2/) | Q-Former learned queries | Fixed 32 queries per image[^blip] | Ultra-compact for the LLM, but tight bottleneck for fine text or small objects |
+| [LLaVA-1.5](/architectures/models/llava/) | 2-layer MLP projection | Fixed 576 tokens (336×336 at <MathExpression tex="P=14" />)[^llava15] | Simple to train, but fixed resolution blurs dense documents |
+| [Gemma 3](/architectures/models/gemma-3/) / [Gemma 4](/architectures/models/gemma-4/) | Pooled ViT + pan-and-scan / configurable budgets | 256 tokens/view (Gemma 3); 70–1,120 configurable (Gemma 4)[^gemma] | Predictable per-image compute; extra crops raise total tokens when enabled |
+| [Qwen2-VL](/architectures/models/qwen2-vl/) / [Qwen3-VL](/architectures/models/qwen3-vl/) | Dynamic resolution + 2×2 merger (+ DeepStack in V3) | Scales with image pixels (e.g., 1024×1024 at <MathExpression tex="P=14, r=2" /> ≈ 1,300 tokens)[^qwen2][^qwen] | Preserves sharp OCR and aspect ratios, at a variable context cost |
 
 <FocusCanvas size="diagram" label="Visual patch grids before and after spatial merging">
 <ArchitectureAtlas kind="budget" id="figure-3">

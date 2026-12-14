@@ -1,7 +1,7 @@
 ---
 title: Attention and Memory
 description: Compare execution, retained history, selected reads and recurrent state without mixing their costs.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -46,19 +46,34 @@ measurements. A kernel improvement is not a proof that the model retains less hi
 one KV group; ordinary MHA uses one per query head. None removes positions
 from the retained prefix.[^gqa]
 
-For equal key and value head widths, a local tensor count gives:
+For equal key and value head widths, [Equation (1)](#equation-1) gives the raw
+KV cache size:
 
 <MathExpression display number="1" tex="M_{\mathrm{KV}}=2LBT H_{\mathrm{KV}}d_h s" />
 
-Here L is layer count, B batch size, T retained positions, H<sub>KV</sub>
-KV heads, d<sub>h</sub> elements per head, and s bytes per element. This counts
-keys and values only, excluding runtime overhead. Reducing KV heads by four
-reduces this storage by four, not necessarily latency by four.
+Here <MathExpression tex="L" /> is layer count, <MathExpression tex="B" /> batch
+size, <MathExpression tex="T" /> retained positions,
+<MathExpression tex="H_{\mathrm{KV}}" /> KV heads, <MathExpression tex="d_h" />
+elements per head, and <MathExpression tex="s" /> bytes per element (excluding
+runtime allocator overhead). Cutting KV heads by four cuts this cache footprint
+by four, which directly frees VRAM for longer contexts and larger serving
+batches even though attention FLOPs per query stay the same.
 
-**MLA** instead jointly compresses content keys and values into a latent for
-each token. DeepSeek-V2 also retains a separate positional key. Suitable
-projection absorption allows an optimized implementation to read the latent
-without reconstructing every old head representation.[^mla]
+To see how sharply these memory contracts diverge in practice, compare four
+real patterns from our model studies at a single-request **128K-token context**
+in BF16 (<MathExpression tex="s = 2" /> bytes):
+
+| Memory contract | Concrete example | What scales with <MathExpression tex="T" /> | Per-token cache intuition |
+| --- | --- | --- | --- |
+| Dense MHA | Original 7B/8B baseline (32 KV heads) | Full K and V per head per layer | Highest footprint; quickly saturates GPU VRAM at long context |
+| GQA | [Qwen2.5 7B](/architectures/models/qwen2-5/) (28 L, 4 KV heads, <MathExpression tex="d_h=128" />) | 4 shared KV heads per layer | ~57 KB/token (~7 GiB at 131K tokens, before weights)[^gqa] |
+| MLA (compressed latent) | [DeepSeek-V2](/architectures/models/deepseek-v2/) / [V3](/architectures/models/deepseek-v3/) | Shared latent (<MathExpression tex="d_c=512" />) + positional key (<MathExpression tex="d_R=64" />) | Compresses content aggressively while still growing linearly with <MathExpression tex="T" />[^mla] |
+| Hybrid recurrent + global | [Kimi Linear](/architectures/models/kimi-linear/) (3:1 KDA/full) · [MiniMax 01](/architectures/models/minimax-01/) (7:1) | Global layers grow with <MathExpression tex="T" />; recurrent layers stay fixed | Cuts global KV layers by 4× to 8× while keeping exact lookup on global layers[^kimi][^minimax] |
+
+**MLA** instead jointly compresses content keys and values into a single latent
+vector for each token, alongside a separate positional key. With projection
+absorption, an optimized inference kernel can score queries directly against
+the compressed latent without decompressing every past head.[^mla]
 
 <FocusCanvas size="figure" label="Original comparison of MHA, GQA, MQA and MLA">
 <SourceFigure id="figure-2" src="/figures/model-studies/deepseek-v2/attention-comparison.png" alt="MHA stores keys and values per head, GQA and MQA share KV heads, and MLA jointly compresses content into a latent." minWidth={720}>
@@ -100,8 +115,10 @@ For compressed and selected history together, continue with
 
 ## Replace an append-only history with state
 
-The causal linear Transformer writes key and value associations to a matrix.
-Using column vectors, a positive feature map φ, and zero initial states:[^linear]
+The causal linear Transformer replaces the growing key/value table with a
+fixed-size running matrix. Using column vectors, a positive feature map
+<MathExpression tex="\phi" />, and zero initial states, [Equation (2)](#equation-2)
+updates the state in one pass:[^linear]
 
 <MathExpression display number="2" tex="\begin{aligned}
 S_t &= S_{t-1}+\phi(k_t)v_t^\top\\
@@ -109,10 +126,13 @@ z_t &= z_{t-1}+\phi(k_t)\\
 y_t^\top &= \frac{\phi(q_t)^\top S_t}{\phi(q_t)^\top z_t}
 \end{aligned}" />
 
-The denominator must be nonzero. With feature width d<sub>φ</sub> and value
-width d<sub>v</sub>, the state contains d<sub>φ</sub>d<sub>v</sub> + d<sub>φ</sub>
-elements, independent of T. This is a different matching operator, not exact
-softmax attention in another order.
+Assuming a nonzero denominator, a feature width <MathExpression tex="d_\phi" />
+and value width <MathExpression tex="d_v" /> store
+<MathExpression tex="d_\phi d_v + d_\phi" /> elements regardless of sequence
+length <MathExpression tex="T" />. Because every past token is folded into that
+fixed matrix, linear attention is a fundamentally different retrieval operator
+from exact softmax lookup, trading exact recall of arbitrary past tokens for
+constant-memory decoding.
 
 [Mamba](/architectures/models/mamba/) uses a selective state space model:
 input dependent dynamics control what survives and how it is read.[^mamba]

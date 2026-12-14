@@ -1,17 +1,17 @@
 ---
 title: Emerging Directions
 description: Turn architectural ideas into controlled questions, useful comparisons and revisable conclusions.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
 import ArchitectureAtlas from '../../../../components/architectures/ArchitectureAtlas.astro';
 
-The next useful direction is a question whose answer would change our
-understanding. This page turns the model studies into a research agenda:
-what to change, what to hold fixed, what to measure, and what could falsify
-the explanation. It is not a forecast or a claim that these questions are
-unsolved everywhere.
+The next useful direction is a question whose answer would actually change how
+we design a model. Rather than guessing which architecture will "win," this
+page turns our 50 model studies into a concrete experimental checklist: what to
+change, what to hold fixed, what to measure, and what kind of negative result
+should narrow a claim.
 
 ## An idea is not yet a conclusion
 
@@ -33,12 +33,12 @@ which ingredient produced a particular effect.
 
 | Direction | One controlled change | What would make it useful? | Start with |
 | --- | --- | --- | --- |
-| Memory | Change recurrent/global ratio at a declared budget | Retrieval under distance and distractors, plus state and decoding cost | [Kimi Linear](/architectures/models/kimi-linear/), [MiniMax 01](/architectures/models/minimax-01/) |
-| Selected history | Change selector or block budget | Preserve tasks requiring several distant facts; count index overhead and cache | [GLM-5](/architectures/models/glm-5/), [MiniMax M3](/architectures/models/minimax-m3/) |
-| Capacity | Change expert width, count or sharing | Distinguish active work, total weights, communication and quality | [Mixtral](/architectures/models/mixtral/), [DeepSeek-V3](/architectures/models/deepseek-v3/) |
-| Depth | Change residual reads, writes or source granularity | Improve final behavior without unstable optimization or excessive traffic | [Kimi K3](/architectures/models/kimi-k3/), [Qwen3.8-Next](/architectures/models/qwen3-8-flash-next/) |
-| Visual evidence | Change resolution, merging or entry depth | Gains at matched visual and training budgets, including fine detail and conflicting evidence | [Qwen3-VL](/architectures/models/qwen3-vl/), [Gemma 3](/architectures/models/gemma-3/) |
-| Position and reach | Change scaling or sampling while controlling evidence | Preserve use of the right region, frame or distant fact, not only accepted length | [Qwen2.5 1M](/architectures/models/qwen2-5-1m/), [Qwen2.5-VL](/architectures/models/qwen2-5-vl/) |
+| Memory & SSMs | Change recurrent/global ratio or SISO vs MIMO state updates | Retrieval under distance and distractors, plus decode arithmetic intensity | [Kimi Linear](/architectures/models/kimi-linear/), [Mamba-3](/architectures/models/mamba-3/), [Nemotron 3.5](/architectures/models/nemotron-3-5/) |
+| Selected history | Change selector, block budget, or shared indexers | Preserve tasks requiring several distant facts; count index overhead and cache | [GLM-5.2 / 5.4](/architectures/models/glm-5-4/), [MiniMax M3](/architectures/models/minimax-m3/), [Hy4 Flash](/architectures/models/hy4-flash/) |
+| Capacity & off-GPU memory | Change expert width, latent projection, or N-gram/Engram tables | Distinguish active work, VRAM footprint, host/SSD prefetch and quality | [DeepSeek-V3](/architectures/models/deepseek-v3/), [Qwen4](/architectures/models/qwen4/), [Hy4 Flash](/architectures/models/hy4-flash/) |
+| Depth & looping | Change residual mixing or loop passes over shared middle layers | Improve reasoning depth at fixed weights without activation drift or excessive latency | [Kimi K3](/architectures/models/kimi-k3/), [Inkling 2](/architectures/models/inkling-2/), [GLM-5.2 / 5.4](/architectures/models/glm-5-4/) |
+| Visual & omni evidence | Change resolution, merging or omni-modal encoders | Gains at matched visual and training budgets, including fine detail and conflicting evidence | [Qwen3-VL](/architectures/models/qwen3-vl/), [Muse Spark Open](/architectures/models/muse-spark/) |
+| Position and reach | Change scaling or sampling while controlling evidence | Preserve use of the right region, frame or distant fact, not only accepted length | [Qwen2.5 1M](/architectures/models/qwen2-5-1m/), [Amazon Ergo](/architectures/models/amazon-ergo/) |
 
 These are proposed comparisons. A matched active compute experiment and a
 matched total parameter experiment answer different questions; choose and
@@ -66,7 +66,7 @@ For a proprietary model, public disclosure and a plausible reconstruction
 remain different evidence. An unknown internal detail must not become fact
 by analogy with a released model.
 
-Selected examples rechecked October 10, 2026. No controlled experiments
+Selected examples rechecked December 13, 2026. No controlled experiments
 were performed here. Return to the [design map](/architectures/evolution/)
 or the [model catalog](/architectures/models/) to follow a specific question.
 

@@ -1,7 +1,7 @@
 ---
 title: BERT
 description: Learn how bidirectional masked prediction turns one text encoder into reusable representations for many tasks.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -53,7 +53,7 @@ The original architecture view shows what transfers from pretraining to each dow
   </SourceFigure>
 </FocusCanvas>
 
-The dotted arrows in Figure 1 transfer pretrained parameters, not predictions. The downstream panels share the encoder design but attach different task heads; fine tuning updates the encoder as well as the selected head.
+The dotted arrows in [Figure 1](#figure-1) transfer pretrained weights, not frozen predictions. Each downstream panel reuses the same encoder backbone with a lightweight task head on top, and fine-tuning updates both the head and the encoder together.
 
 <FocusCanvas size="figure" label="At every packed WordPiece position, BERT adds token, sentence segment and learned absolute position embeddings. Both boundary tokens also receive these embeddings.">
   <SourceFigure id="figure-2" minWidth={600} src="/figures/model-studies/bert/input-embeddings.png" alt="At every packed WordPiece position, BERT adds token, sentence segment and learned absolute position embeddings. Both boundary tokens also receive these embeddings.">
@@ -68,63 +68,63 @@ The dotted arrows in Figure 1 transfer pretrained parameters, not predictions. T
   </SourceFigure>
 </FocusCanvas>
 
-Figure 2 shows addition, not concatenation. Segment A and B identify the two packed spans, while position indices continue across their separator; both spans still inhabit one sequence.
+[Figure 2](#figure-2) sums the three embedding tables elementwise rather than concatenating them, keeping the input width fixed at 768. Segment embeddings mark whether a token belongs to span A or span B, while absolute position indices run continuously across `[SEP]` so both spans share a single sequence.
 
-For batch `B` and padded input length `T`, the hidden stream has shape `B × T × 768`. Each head has width 64; the GELU FFN expands to 3,072 and returns to 768. The inspected implementation adds each attention or FFN result to its residual input **before** LayerNorm. This is post normalization, unlike the pre normalization common in later causal models.[^config][^code]
+Once embedded, the sequence passes through twelve identical encoder layers that repeatedly mix information across all tokens and refine each token's feature vector. For batch size <MathExpression tex="B" /> and padded input length <MathExpression tex="T" />, the hidden stream keeps shape <MathExpression tex="B \times T \times 768" /> across all twelve layers. Each layer splits 768 features across 12 attention heads of width 64, followed by a GELU feed-forward network that expands to 3,072 and projects back to 768. In the inspected implementation, LayerNorm is applied **after** adding each sublayer's output to its residual input (post-normalization), unlike the pre-normalization layout adopted by later causal decoders.[^config][^code]
 
-The padding mask prevents reading padding. It is not a causal mask: real tokens may read both earlier and later real tokens. For generic attention and tensor contracts, see [Transformer Foundations](/architectures/foundations/).
+The attention mask only blocks padding positions so real tokens can freely attend both left and right. For generic attention and tensor contracts, see [Transformer Foundations](/architectures/foundations/).
 
 ## Masked prediction with bidirectional context
 
-Select 15% of WordPiece positions as prediction targets. Of those selected positions, replace 80% with `[MASK]`, 10% with a random token and leave 10% unchanged. Thus “15% selected” does not mean “15% visibly replaced by MASK.” Loss is computed on the selected targets, not every position.[^report]
+A standard language model cannot look ahead because seeing the next word would make predicting it trivial. BERT breaks that constraint by hiding 15% of WordPiece positions and training the encoder to reconstruct them from both sides. To keep the model from relying exclusively on the `[MASK]` token (which never appears at fine-tuning time), only 80% of selected positions are visibly replaced by `[MASK]`; another 10% become random vocabulary tokens, and the remaining 10% stay unchanged so the encoder must still verify every word against its surroundings. Loss is evaluated only on the selected positions.[^report]
 
-Let `x` be the original sequence, `x̃` its corrupted input and `M` the selected positions. An explanatory objective is:
+Let <MathExpression tex="x" /> be the original sequence, <MathExpression tex="\widetilde{x}" /> its corrupted input, and <MathExpression tex="M" /> the set of selected positions. [Equation (1)](#equation-1) gives the masked language modeling objective:
 
 <MathExpression display number="1" tex="\mathcal{L}_{\mathrm{MLM}}=-\frac{1}{|M|}\sum_{i\in M}\log p_\theta(x_i\mid\widetilde{x})" />
 
-Equation (1) describes masked prediction, with the original tokens supplying labels and the corrupted sequence supplying context. The paper combines the mean MLM loss with a next sentence prediction loss.[^report]
+In [Equation (1)](#equation-1), the corrupted sequence <MathExpression tex="\widetilde{x}" /> supplies bidirectional context while the original tokens supply supervision at the masked indices. During pretraining, BERT adds this mean MLM loss to a next-sentence prediction (NSP) loss.[^report]
 
-The masked prediction head is more than a bare vocabulary projection. The inspected implementation transforms each token state through a width-preserving linear layer, GELU and LayerNorm, then projects to vocabulary logits with an output bias. The vocabulary projection shares its weights with the input token embedding table. This head trains contextual states to predict selected tokens; downstream task heads have a different contract.[^code]
+The masked prediction head is more than a single matrix multiply. In the inspected code, each selected token vector passes through a width-preserving linear layer, GELU, and LayerNorm before projecting to vocabulary logits with a learned output bias, reusing the input token embedding matrix as the projection weights. Because that head exists solely for pretraining, downstream tasks swap it out for task-specific output layers.[^code]
 
-The original selection samples WordPiece positions uniformly, including individual pieces of a split word. It is not whole-word masking. The paper's A and B spans can each contain several real sentences, and examples are drawn at document level rather than by shuffling isolated sentences.[^report]
+Because the original recipe samples WordPiece positions uniformly rather than masking whole words at once, a split word may lose only one subword piece while keeping the rest visible. For sentence-pair examples, spans A and B can each contain multiple contiguous sentences drawn at document level rather than isolated shuffled lines.[^report]
 
-The original next sentence task presents a genuine following text span half the time and a randomly sampled span half the time. A classifier over the `[CLS]` representation predicts the relationship. This objective aims to train sentence pair understanding; it is not equivalent to next token generation.[^report]
+The companion NSP objective feeds a genuine following span half the time and a randomly drawn span the other half, training a binary classifier on the `[CLS]` vector to judge document continuity and strengthen sentence-pair understanding.[^report]
 
-The tradeoff is training efficiency and distribution mismatch. Only selected positions receive the MLM prediction loss, and `[MASK]` is absent in normal downstream inputs. Random replacements and unchanged targets reduce the latter mismatch, but do not make pretraining identical to downstream use.[^report]
+This masking design trades training efficiency for bidirectionality. Because only 15% of tokens generate gradient signal per step, convergence takes more updates than causal next-token prediction. The 80/10/10 corruption mix softens the mismatch caused by `[MASK]` disappearing at fine-tuning time, though pretraining and downstream inputs still remain slightly different.[^report]
 
 ## Training and adaptation
 
-Pretraining uses Adam with learning rate 0.0001, 10,000 warmup steps, linear decay, weight decay 0.01 and dropout 0.1. Short sequences dominate early training to reduce attention cost; the final longer sequence phase trains the remaining position embeddings. The shorter schedule matters when interpreting the paper's nominal maximum batch token count.[^report]
+Pretraining uses Adam with learning rate 0.0001, 10,000 warmup steps, linear decay, weight decay 0.01, and dropout 0.1. Because self-attention cost scales quadratically with sequence length, BERT spends 90% of its steps at length 128 and only the final 10% at length 512 to train the upper position embeddings, which is an important caveat when reading the paper's maximum batch-token figure.[^report]
 
-For downstream tasks, all encoder parameters are fine tuned. Classification reads `[CLS]`; tagging attaches a predictor to token states; extractive QA predicts start and end positions in the passage. These are different heads and labeled objectives. They are not a shared chat model or a promise that the raw `[CLS]` vector is an optimal sentence embedding.[^report]
+Downstream adaptation fine-tunes all encoder weights end to end with a small task head: classification reads the `[CLS]` vector, sequence tagging scores every token state, and extractive QA predicts start and end spans across the passage. Each downstream task therefore trains its own specialized checkpoint, and an untuned raw `[CLS]` vector is not a drop-in sentence embedding.[^report]
 
 <details>
 <summary>Fine tune the encoder or freeze it as a feature extractor?</summary>
 
-The main recipe fine tunes the whole network, but Section 5.3 also tests frozen features. On CoNLL-2003 named-entity recognition, concatenating BERT-Base's last four hidden layers and training a separate two-layer BiLSTM reaches 96.1 development F1, compared with 96.4 for fine tuning BERT-Base. These are case-preserving models, averaged over five random restarts, not results for the selected uncased MLM checkpoint.[^report]
+The main recipe fine-tunes the whole network, but Section 5.3 also tests frozen features. On CoNLL-2003 named-entity recognition, concatenating BERT-Base's last four hidden layers and training a separate two-layer BiLSTM reaches 96.1 development F1, compared with 96.4 for fine-tuning BERT-Base. Those numbers come from case-preserving models averaged over five random restarts rather than the selected uncased MLM checkpoint.[^report]
 
-Freezing avoids a separate encoder update for every task, but still requires training and evaluating the downstream head. This experiment does not show that an untrained head or raw CLS vector already solves the task.
+Freezing the encoder saves storing a full copy of the weights per task, though it still requires training and validating a downstream head on top of the extracted features.
 
 </details>
 
 <details>
 <summary>Artifact and implementation identity</summary>
 
-The hosted configuration defines the selected model. Its `BertForMaskedLM` identity describes a masked prediction wrapper; it does not imply that every downstream head is present. The hosted card identifies itself as written by Hugging Face, not by the original BERT authors.[^config][^card]
+The hosted configuration defines the selected `BertForMaskedLM` checkpoint, which packages the encoder with its masked prediction head rather than downstream task heads. The hosted card notes that it was authored by Hugging Face rather than the original BERT team.[^config][^card]
 
-Targeted inspection uses Transformers v4.57.1: `BertEmbeddings`, `BertSelfOutput`, `BertIntermediate`, `BertOutput` and `BertLMPredictionHead`. No code excerpt is copied. Source figures use the separately licensed ACL edition. The original release states Apache 2.0 for both its code and pretrained models.[^code][^release]
+Targeted inspection uses Transformers v4.57.1: `BertEmbeddings`, `BertSelfOutput`, `BertIntermediate`, `BertOutput`, and `BertLMPredictionHead`. Source figures come from the separately licensed ACL edition, while Google's original release states Apache 2.0 for both code and pretrained checkpoints.[^code][^release]
 
 </details>
 
 ## Inference
 
-For classification or extraction, tokenize the complete input, run the encoder once and apply the trained task head. For a fill mask example, inspect the MLM distribution at the masked position. There is no normal causal decode loop that progressively extends a KV cache: adding words can change every existing token's bidirectional representation.[^code]
+At inference time, tokenize the complete input, run a single forward pass through the encoder, and read the output from the trained task head (or inspect the MLM distribution at a `[MASK]` slot). Unlike causal decoders, BERT has no incremental KV-cache decode loop: appending a single token can shift every earlier token's bidirectional representation.[^code]
 
-Uncased tokenization lowercases text and strips accent markers in the original release. This simplifies lexical variation but can discard useful evidence for tasks where capitalization or accents matter. Use the tokenizer matched to the checkpoint.[^release]
+Uncased tokenization lowercases text and strips accents in the original release. That shrinks vocabulary fragmentation on noisy English text, at the cost of discarding capitalization and diacritics that can carry signal for named entities or non-English text. Always match the tokenizer to the checkpoint.[^release]
 
 ## Evaluation and ablations
 
-The clearest mechanism evidence is the controlled pretraining task study, not a headline from the largest model. Table 5 holds the BERT-Base architecture, pretraining data and fine tuning scheme fixed:[^report]
+The clearest evidence for why BERT's design works comes from the paper's controlled pretraining ablation rather than headline scores from BERT-Large. Table 5 holds the BERT-Base architecture, corpus, and fine-tuning recipe constant while varying the pretraining objective:[^report]
 
 | Configuration | SQuAD 1.1 development F1 | QNLI development accuracy |
 | --- | --- | --- |
@@ -132,9 +132,9 @@ The clearest mechanism evidence is the controlled pretraining task study, not a 
 | Bidirectional MLM, no NSP | 87.9 | 84.9 |
 | Left to right LM, no NSP | 77.8 | 84.3 |
 
-These are author reported results under the paper's conditions, not scores for the unadapted hosted checkpoint. Removing NSP tests its contribution within this recipe. Comparing the last two rows changes the conditioning pattern **and** prediction objective, so it should not be described as an isolated attention mask experiment. The evidence supports bidirectional pretraining for the studied understanding tasks, not superiority on every possible task.[^report]
+These author-reported fine-tuned scores isolate two lessons. Dropping NSP hurts QNLI noticeably (88.4 to 84.9) within this recipe, showing that sentence-pair supervision helped under BERT's original setup. Moving from bidirectional MLM to a left-to-right LM causes a sharp 10-point drop on SQuAD 1.1 (87.9 to 77.8); note that this row changes both attention direction **and** prediction objective together, so it reflects the combined advantage of bidirectional masked pretraining on span-understanding tasks rather than an isolated mask swap.[^report]
 
-Appendix C.2 checks the masking mixture. With its frozen-feature NER evaluation, the 80/10/10 recipe scores 94.9 versus 94.0 when every selected position becomes MASK. Fine-tuned results are less sensitive in this study. The comparison supports reducing the input mismatch for this setting; it does not establish one masking ratio as optimal for every encoder or task.[^report]
+Appendix C.2 tests the 80/10/10 masking rule directly. On frozen-feature NER, the 80/10/10 mix scores 94.9 versus 94.0 when 100% of selected positions become `[MASK]`, whereas fine-tuned tasks are much less sensitive because the encoder can adapt away from `[MASK]` during fine-tuning. The mix helps bridge the input gap in that regime without implying a single universal ratio for every encoder.[^report]
 
 ## Limitations and open questions
 

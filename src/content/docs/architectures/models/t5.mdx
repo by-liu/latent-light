@@ -1,7 +1,7 @@
 ---
 title: T5
 description: Understand the text to text interface, span corruption, relative attention bias and the original transfer learning recipe.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -47,7 +47,7 @@ BERT produces representations for task heads. T5 retains a separate decoder and 
   </SourceFigure>
 </FocusCanvas>
 
-In Figure 1, a class label and a numeric score are written as text just like a translation or summary. The interface is shared, not the meaning of correctness or the required training data.
+In [Figure 1](#figure-1), a class label and a numeric score are generated as text just like a translation or summary. Unifying the interface lets every task reuse the exact same loss and decoding head, while each task still keeps its own training examples and evaluation metric.
 
 ## Architecture
 
@@ -66,11 +66,11 @@ The encoder reads all nonpadding input tokens. The decoder applies causal self a
   </SourceFigure>
 </FocusCanvas>
 
-Read the left panel of Figure 2 as T5: source states communicate in both directions, target states see earlier targets, and every target can consult source memory. The middle and right panels are comparison architectures in the report, not extra modules inside T5. Dark lines indicate full visibility; lighter lines indicate causal visibility.
+Read the left panel of [Figure 2](#figure-2) as T5: source states communicate in both directions, target states see earlier targets, and every target can consult source memory. The middle and right panels show alternative architectures tested in the report rather than extra modules inside T5, with dark lines indicating full visibility and lighter lines indicating causal visibility.
 
-For source length S and target length T, states have shapes B × S × 768 and B × T × 768. Decoder self attention compares T with T; cross attention compares T with S. T5-Base has 12 heads with key and value width 64. The original FFN uses ReLU, not the gated activation of some later T5 variants.[^config][^code]
+Because the encoder and decoder run over sequences of different lengths, their hidden tensors decouple cleanly and only meet inside cross-attention. For batch size <MathExpression tex="B" />, source length <MathExpression tex="S" />, and target length <MathExpression tex="T" />, encoder states have shape <MathExpression tex="B \times S \times 768" /> and decoder states have shape <MathExpression tex="B \times T \times 768" />. Decoder self-attention operates over <MathExpression tex="T \times T" /> pairs, while cross-attention queries the <MathExpression tex="T" /> target positions against all <MathExpression tex="S" /> encoder memories. T5-Base uses 12 attention heads of width 64 and a standard ReLU FFN (later variants such as T5 v1.1 switch to gated GeGLU blocks).[^config][^code]
 
-Layer normalization precedes each sublayer. In the inspected T5LayerNorm, normalization rescales by root mean square without subtracting the mean or adding a bias. Do not substitute the exact normalization contract from the original 2017 Transformer.[^code]
+Normalization precedes every sublayer. In the inspected `T5LayerNorm`, rescaling divides by root mean square without subtracting the mean or adding a bias term, making it an early RMSNorm variant rather than the 2017 Transformer's standard LayerNorm.[^code]
 
 ## Span corruption
 
@@ -89,48 +89,48 @@ Pretraining removes selected spans and replaces each gap with its own sentinel. 
   </SourceFigure>
 </FocusCanvas>
 
-Figure 3 replaces the adjacent words “for inviting” with one sentinel and “last” with another. The target emits those spans in order, each after its matching sentinel, then a final marker. The visible words remain context, not reconstruction targets.
+[Figure 3](#figure-3) replaces the adjacent words "for inviting" with one sentinel and "last" with another. The target emits those spans in order, each after its matching sentinel, then closes with a final marker. Keeping visible words in the encoder input instead of echoing the whole sentence keeps target sequences short and speeds up training.
 
-Let x̃ be the corrupted input and y the sentinel delimited target. The decoder's loss follows:
+Let <MathExpression tex="\widetilde{x}" /> be the corrupted encoder input and <MathExpression tex="y" /> be the sentinel-delimited target sequence. The decoder trains with standard teacher-forced conditional cross-entropy, written in [Equation (1)](#equation-1):
 
 <MathExpression display number="1" tex="\mathcal{L}=-\sum_{t=1}^{|y|}\log p_\theta(y_t\mid y_{\lt t},\widetilde{x})" />
 
-Equation (1) is an explanatory conditional sequence loss. It predicts the short removed span sequence, not every original token. In the final recipe the corruption rate is 15% and mean span length is three tokens.[^report]
+In [Equation (1)](#equation-1), the loss runs only over the compact missing-span target <MathExpression tex="y" /> rather than every token in the original passage. In the final recipe, T5 corrupts 15% of input tokens with a mean span length of three tokens.[^report]
 
-The benefit is a useful conditional generation exercise with shorter targets. The tradeoff is that span reconstruction differs from real instructions and full document generation; transfer still needs appropriate supervised tasks. The report's objective study finds similar performance across several denoising variants, so span corruption should not be sold as a universal quality breakthrough.[^report]
+The payoff is fast conditional pretraining with short decoder targets. The tradeoff is that filling short sentinel gaps looks quite different from answering open-ended prompts or writing full summaries, so downstream tasks still rely on supervised transfer. Notably, the report's objective ablation finds similar accuracy across several denoising schemes, showing that span corruption won primarily on training speed rather than raw quality alone.[^report]
 
 ## Relative bias without an absolute position table
 
-For each attention head, T5 adds a learned scalar depending on the query to key offset. Small distances get more precise buckets; larger distances share logarithmically wider buckets. The report uses 32 buckets and a maximum distinguished offset of 128. Beyond that range, offsets share a bucket rather than making attention impossible.[^report][^code]
+Instead of adding fixed sinusoidal or learned position vectors to token embeddings, T5 injects position directly into attention scores. For each head, it adds a learned scalar bias indexed by the relative offset between query and key. Nearby distances get fine-grained individual buckets, while larger distances share logarithmically wider buckets across 32 buckets up to an offset of 128; anything farther away falls into the outermost shared bucket.[^report][^code]
 
-The bias changes attention logits; it does not add a position vector to the residual stream. The encoder preserves both offset directions, while the causal decoder only uses permitted history. Bias values are shared across layers within a stack in the reference design.[^report][^code]
+Because the bias modifies attention logits directly rather than the residual stream, the encoder preserves both forward and backward offsets while the causal decoder restricts offsets to past positions. Sharing one bias table across all layers within the encoder (and another within the decoder) keeps the parameter footprint tiny.[^report][^code]
 
-A relative bias can be evaluated for a longer sequence, but that is not evidence of reliable long context performance. Training at 512 tokens remains an important boundary. See [Position and long context](/architectures/evolution/position-and-long-context/).
+Although relative buckets let the model execute on sequences longer than 512 tokens without hitting an embedding table wall, all offsets past 128 collapse into one coarse bucket and pretraining stopped at 512 tokens, so reliable long-context behavior still requires longer-context training. See [Position and long context](/architectures/evolution/position-and-long-context/).
 
 ## Training and transfer
 
-The final recipe combines span corruption on C4 with supervised task mixtures, then fine tunes individual tasks. It uses AdaFactor, dropout and an inverse square root learning rate schedule in pretraining. The report's early survey uses a shorter budget and greedy decoding; its final runs use more training and beam search for translation and summarization. Keep those conditions separate.[^report]
+The final recipe combines span corruption on C4 with supervised task mixtures, then fine-tunes individual tasks. Pretraining uses AdaFactor, dropout, and an inverse square root learning rate schedule. Keep the paper's two experimental regimes separate: the early survey uses a smaller 34B-token budget and greedy decoding, whereas the final checkpoints train much longer and use beam search for translation and summarization.[^report]
 
-C4 cleaning includes language filtering, sentence and punctuation heuristics, deduplication and other content filters. Such choices define which English web text remains; a large corpus is not automatically representative. Its April 2019 Common Crawl cleaning retains lines with terminal punctuation and at least five words, pages with at least three sentences, and strongly classified English text. It removes duplicate three-sentence spans and applies additional content filters. Those heuristics are choices about corpus composition, not neutral guarantees of quality.[^report][^report]
+C4's April 2019 Common Crawl cleaning pipeline applies strict heuristics: it keeps lines with terminal punctuation and at least five words, pages with at least three sentences, and strongly classified English text, while removing duplicate three-sentence spans and applying additional content filters. Those filtering rules actively shape the corpus's tone and coverage rather than producing a neutral sample of the web.[^report]
 
 ### Task sampling is part of the recipe
 
-Mixing tasks requires a sampling rule, not just a concatenated dataset. Section 3.5 compares equal task weights, weights proportional to example counts and temperature-smoothed weights. Its capped examples-proportional rule can be written as:[^report]
+When pretraining mixes unsupervised C4 with much smaller supervised datasets, naive concatenation lets C4 drown out every small task, while equal weighting overfits small datasets almost immediately. Section 3.5 compares equal weights, proportional weights, and temperature-smoothed weights, adopting the capped examples-proportional rule in [Equation (2)](#equation-2):[^report]
 
 <MathExpression display number="2" tex="r_m=\frac{\min(e_m,K)}{\sum_n\min(e_n,K)},\qquad q_m=\frac{r_m^{1/\tau}}{\sum_n r_n^{1/\tau}}" />
 
-In Equation (2), e_m is the number of examples in task m and K limits the influence of very large datasets. The second expression describes temperature smoothing; τ greater than one flattens the mixture. These are sampling probabilities over examples, not token-budget fractions. They prevent the much larger C4 task from automatically overwhelming supervised tasks.[^report]
+In [Equation (2)](#equation-2), <MathExpression tex="e_m" /> is the example count of task <MathExpression tex="m" /> and <MathExpression tex="K" /> caps how much any huge dataset can dominate the numerator. Temperature smoothing with <MathExpression tex="\tau \gt 1" /> then flattens the resulting probabilities <MathExpression tex="q_m" /> so smaller supervised tasks stay well represented without being overwhelmed by C4. Note that these weights govern example sampling probabilities rather than direct token-budget fractions.[^report]
 
 <details>
 <summary>One shared model does not eliminate the transfer stage</summary>
 
-At the matched survey budget, equal-weight multitask learning scores 63.37 on SuperGLUE versus 71.36 for the pretrain-then-fine-tune baseline. Multitask pretraining followed by task-specific fine tuning reaches 71.03. The final T5 recipe therefore combines mixed pretraining with individual task adaptation; those survey scores are not final released T5-Base results.[^report]
+At the matched survey budget, equal-weight multitask learning scores 63.37 on SuperGLUE versus 71.36 for the pretrain-then-fine-tune baseline. Multitask pretraining followed by task-specific fine-tuning reaches 71.03. The final T5 recipe therefore combines mixed pretraining with individual task adaptation; note that these survey numbers come from the smaller ablation budget rather than the final released T5-Base checkpoint.[^report]
 
 </details>
 
 ### Exposure is not unique data
 
-The repetition experiment holds total pretraining exposure at approximately 34B tokens while shrinking the unique C4 subset. A 2²⁵-token subset repeated 1,024 times scores 64.76 on SuperGLUE; a 2²³-token subset repeated 4,096 times scores 59.29. Both can have lower training loss than the full corpus. The authors interpret this gap as memorization that does not translate into useful transfer.[^report]
+To separate raw compute from data diversity, the repetition study holds total pretraining exposure fixed at roughly 34B tokens while shrinking the unique C4 subset. Repeating a <MathExpression tex="2^{25}" />-token subset 1,024 times drops SuperGLUE to 64.76, and repeating a <MathExpression tex="2^{23}" />-token subset 4,096 times drops it to 59.29, even though both achieve lower training loss than the full corpus. The authors attribute that divergence to memorization that fails to transfer downstream.[^report]
 
 <FocusCanvas size="figure" label="At the same training exposure, heavily repeated small C4 subsets reach lower training loss than the full corpus; downstream transfer results must be read separately.">
   <SourceFigure id="figure-4" minWidth={560} src="/figures/model-studies/t5/repetition-and-loss.png" alt="At the same training exposure, heavily repeated small C4 subsets reach lower training loss than the full corpus; downstream transfer results must be read separately.">
@@ -145,34 +145,34 @@ The repetition experiment holds total pretraining exposure at approximately 34B 
   </SourceFigure>
 </FocusCanvas>
 
-Read Figure 4 together with Table 9, not as a transfer score. The smallest repeated subsets reach the lowest training loss but substantially worse downstream scores. Some repetition is harmless in this experiment: a 2²⁹-token subset repeated 64 times scores 72.03 on SuperGLUE versus 71.36 for the full-corpus baseline. The failure is excessive repetition under these conditions, not repetition itself.[^report]
+Read [Figure 4](#figure-4) alongside Table 9: the smallest repeated subsets sink to the lowest training loss while scoring worst on downstream transfer. Moderate repetition is benign in this test, however: a <MathExpression tex="2^{29}" />-token subset repeated 64 times reaches 72.03 on SuperGLUE versus 71.36 for the full-corpus baseline. The breakdown comes from extreme repetition rather than seeing a token more than once.[^report]
 
 <details>
 <summary>Released artifact and implementation</summary>
 
-The hosted configuration defines the selected model. Its decoder starts with the padding token ID 0, and EOS is ID 1. The vocabulary embedding count is not a claim that every ID is an ordinary word piece.[^config]
+The hosted configuration defines the selected model: decoder generation starts with padding token ID 0 and stops at EOS ID 1, and its 32,128 vocabulary slots include sentinel and special tokens alongside ordinary SentencePiece pieces.[^config]
 
-Targeted code inspection uses Transformers v4.57.1: T5LayerNorm, T5DenseActDense, T5Attention._relative_position_bucket, compute_bias and T5ForConditionalGeneration. The original T5 repository is Apache 2.0; the hosted artifact card also declares Apache 2.0. No checkpoint or training job was run.[^code][^release][^card]
+Targeted code inspection uses Transformers v4.57.1: `T5LayerNorm`, `T5DenseActDense`, `T5Attention._relative_position_bucket`, `compute_bias`, and `T5ForConditionalGeneration`. Both the original T5 repository and the hosted artifact card declare Apache 2.0. No checkpoint or training job was run.[^code][^release][^card]
 
 </details>
 
 ## Inference
 
-Choose the task prefix expected by the adapted model, tokenize the source and encode it once. Start the decoder with its designated start token, then generate until EOS or a length limit. Decoder self attention retains generated history; cross attention reads the fixed source memory. Beam search or sampling belongs to the generation wrapper, not the encoder itself.[^code][^config]
+Serving T5 splits cleanly into two phases: prepend the expected task prefix, tokenize the source, and run the bidirectional encoder once to produce source memory; then seed the decoder with its start token and decode autoregressively until EOS or a length cap. Decoder self-attention caches generated tokens while cross-attention reads the fixed encoder output, and decoding strategies like beam search or sampling live in the generation wrapper.[^code][^config]
 
-Text labels can be useful, but a model can also generate an invalid label or an unsupported answer. A deployment needs task specific validation. Original T5 is not FLAN-T5: a text to text architecture alone does not imply broad instruction following.
+Because every output is free-form text, a classifier can still emit an unexpected string or a summarizer can hallucinate details, so deployments need task-specific validation. Remember also that original T5-Base precedes FLAN-T5: a text-to-text interface by itself does not confer zero-shot instruction following.
 
 ## Evaluation and ablations
 
-Table 13 compares ways to spend roughly four times the baseline computation. On SuperGLUE validation, the 220M baseline scores 71.36; four times as many training steps scores 74.72; twice the model size with twice the steps scores 77.18; four times the model size with baseline steps scores 78.04.[^report]
+Table 13 compares three ways to spend roughly four times the baseline compute budget on SuperGLUE validation. Starting from the 220M baseline at 71.36, training four times longer reaches 74.72; doubling both model size and steps reaches 77.18; and quadrupling model size at baseline steps reaches 78.04.[^report]
 
-These are author reported survey results under one transfer recipe, not four released T5-Base variants. Increasing model size and training time can both help, but their deployment costs differ. The largest final 11B model is another checkpoint; its headline scores cannot be assigned to T5-Base.[^report]
+These survey numbers highlight a classic engineering tradeoff: scaling parameters buys more accuracy per training FLOP in this regime, while training a smaller model longer keeps inference cheap. Keep in mind that these are controlled survey runs rather than released T5-Base checkpoints, and the flagship 11B headline scores belong to a much larger model.[^report]
 
 ## Limitations and open questions
 
-The selected model is primarily an English text model. Its 512 token training length and compressed relative distance buckets do not establish arbitrary length generalization. Generated answers may be incorrect, and formatting a task as text does not remove its data or evaluation requirements.[^report][^config]
+Original T5-Base is primarily an English text model trained at length 512 with coarse relative distance buckets past 128 tokens, so long-document generalization is limited. Expressing every task as text simplifies model plumbing without removing the need for task data, prompt formatting, and careful evaluation.[^report][^config]
 
-The report is unusually broad, but many design choices are changed together in the final recipe. A final score therefore does not isolate the effect of span corruption, relative bias or larger scale. Exact reconstruction of the original data and hardware environment is outside this study.
+Finally, because the paper's final recipe scales data, steps, and architecture together after the smaller survey ablations, final checkpoint scores reflect the whole bundle rather than any single mechanism in isolation. Exact reconstruction of the original C4 crawl and TPU pod setup lies outside this study.
 
 ## Lessons and related models
 

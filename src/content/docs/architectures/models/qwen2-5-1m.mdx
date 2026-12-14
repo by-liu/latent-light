@@ -1,7 +1,7 @@
 ---
 title: Qwen2.5-1M
 description: Million-token context as a combination of training, positional extrapolation, sparse prefill and memory engineering.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -34,9 +34,18 @@ Study scope: report version 1, the **7B Instruct-1M** artifact and its documente
 
 ## Architecture: the decoder is familiar
 
-The dense causal decoder retains the Qwen2.5 7B architecture: grouped-query attention, RoPE, pre-RMSNorm residual blocks, SwiGLU FFNs and an untied output head. The main changes concern long-context learning and attention/position handling, not a new vision encoder or expert network. Inputs are text; document retrieval and other tools are outside the decoder.[^config][^report]
+The 7B decoder keeps the standard dense Qwen2.5 text architecture unchanged: 28
+layers of width 3,584, grouped-query attention (28 query heads sharing four KV
+heads of width 128), RoPE, pre-RMSNorm residual blocks, SwiGLU FFNs, and an
+untied output head. Rather than introducing a new block structure, Qwen2.5-1M
+achieves million-token reach through progressive long-context training paired
+with custom positional remapping and sparse prefill at inference.[^config][^report]
 
-The ordinary Transformers 4.57.1 Qwen2 attention implementation does not implement the artifact's custom DCA behavior. Reading the same weights with a larger maximum-length field is not evidence that the custom positional and sparse-attention path is active. The model card explicitly documents a Qwen vLLM branch for ultra-long inference.[^code][^card]
+That runtime path is essential. The generic Transformers 4.57.1 Qwen2 attention
+implementation does not execute the artifact's custom DCA configuration, so
+loading the weights with a larger maximum-length field alone will not reproduce
+the million-token behavior. The model card documents a custom Qwen vLLM branch
+for ultra-long inference.[^code][^card]
 
 ## Dual Chunk Attention: change distance, not history
 
@@ -80,11 +89,20 @@ The naive selection procedure examines queries near the end of the complete inpu
 
 ### Calibrate retained attention mass
 
-Some heads lose too much useful mass under fixed sparse budgets at very long lengths. The report calibrates those budgets using a million-token sample. For the same query and scores, the retained-mass ratio can be written as:[^sparse]
+At million-token lengths, a fixed sparse budget can cause some attention heads
+to drop too much of their softmax denominator. To catch those heads, the report
+calibrates per-head budgets on a million-token sample by comparing the
+log-sum-exp (LSE) of attention scores over the selected sparse keys against all
+valid keys. [Equation (1)](#equation-1) expresses the resulting fraction of
+unnormalized attention mass kept by the sparse pattern:[^sparse]
 
 <MathExpression display number="1" tex="R=\exp\left(\operatorname{LSE}_{\mathrm{sparse}}-\operatorname{LSE}_{\mathrm{full}}\right)" />
 
-Here LSE is log-sum-exp over selected or all valid keys. This quantity measures retained unnormalized attention mass, not answer accuracy. Raising a head's budget can improve approximation while increasing compute. Good mass retention still requires downstream evaluation.
+When <MathExpression tex="R" /> in [Equation (1)](#equation-1) drops too low,
+raising that head's sparse budget recovers attention mass at the cost of extra
+prefill compute. Because <MathExpression tex="R" /> tracks score mass rather
+than downstream answer quality, calibrated budgets still require task-level
+validation.
 
 ## Training and alignment
 
@@ -96,21 +114,43 @@ SFT first preserves general behavior on short data and then mixes short and 262K
 
 ## Memory and the serving contract
 
-For one million input tokens, batch one and unquantized BF16 KV, a local cache derivation is:[^config]
+Even with grouped-query attention, a million-token KV cache easily dwarfs a 7B
+model's weights. Multiplying two tensors (keys and values), 28 layers, one
+million positions, four KV heads, head width 128, and two bytes per BF16 value
+yields the idealized batch-one cache size in [Equation (2)](#equation-2):[^config]
 
 <MathExpression display number="2" tex="M_{\mathrm{KV}}=2\times28\times10^6\times4\times128\times2=57{,}344{,}000{,}000\quad\text{bytes}\approx53.4\ \mathrm{GiB}" />
 
-This excludes model weights, output tokens, temporary buffers and backend overhead. It explains why a 7B model can need far more memory than its weights alone suggest. Chunked prefill reduces temporary activations; it does not remove those 53.4 GiB of idealized KV payload. Quantization or alternative cache formats change the assumption, not the arithmetic.[^inference]
+[Equation (2)](#equation-2) covers only the raw BF16 KV payload, before model
+weights, generated tokens, temporary buffers, or runtime overhead. Chunked
+prefill caps peak activation memory during long prompts, but it still retains
+all 53.4 GiB of history; shrinking that footprint requires KV quantization or
+an alternative cache layout.[^inference]
 
-The documented framework uses sparse attention, DCA and length extrapolation together. Its historical requirements include Ampere/Hopper GPUs, CUDA 12.1 or 12.3 and a custom vLLM branch. These are inspected release instructions, not a guarantee of compatibility with every current vLLM version. Backend changes should be tested rather than inferred from a successful model load.[^card]
+The documented serving stack combines sparse attention, DCA, and length
+extrapolation, originally targeting Ampere/Hopper GPUs, CUDA 12.1 or 12.3, and
+a custom vLLM branch. Because those requirements come from the historical
+release branch, verify that DCA and sparse prefill are actually active on newer
+vLLM builds rather than assuming a clean weight load enables them.[^card]
 
 ## Evaluation and speed: keep conditions attached
 
-The report's 7B Instruct-1M scores improve RULER at 128K from ordinary Qwen2.5 with DCA+YaRN at 55.1 to 84.4. LV-Eval at 256K improves from 36.9 to 42.7 against the ordinary model with DCA. LongBench-Chat increases from 7.32 to 8.08. These tests cover different skills and are not all million-token measurements.[^evaluation]
+On long-context benchmarks, the 7B Instruct-1M model substantially outperforms
+an ordinary Qwen2.5-7B baseline with extrapolation alone: RULER at 128K climbs
+from 55.1 (with DCA+YaRN) to 84.4, LV-Eval at 256K rises from 36.9 (with DCA)
+to 42.7, and LongBench-Chat moves from 7.32 to 8.08. Note that these benchmarks
+test distinct skills at 128K to 256K rather than full 1M synthesis.[^evaluation]
 
-Short-task changes are mixed: MMLU-Pro goes from 56.3 to 54.3, MATH from 75.5 to 72.9, while HumanEval rises from 84.8 to 86.0. The extension does not prove zero short-context regression.[^evaluation]
+Short-context performance shows a mild tradeoff: MMLU-Pro dips from 56.3 to
+54.3 and MATH from 75.5 to 72.9, while HumanEval edges up from 84.8 to 86.0.
+Long-context adaptation is therefore not completely free on short tasks.[^evaluation]
 
-The authors report 3.2–6.7× time-to-first-token speedups at 1M across their tested configurations, using batch one on H20/A100 systems, 7B tensor-parallel four and 14B tensor-parallel eight. This is a system result, not a portable architectural constant. A cited 14B/H20 latency cannot be presented as the selected 7B checkpoint's latency. Some production optimizations involve BladeLLM; the open custom path should not be assumed to include every measured optimization.[^inference]
+On throughput, the authors report 3.2–6.7× time-to-first-token speedups at 1M
+tokens for batch-one requests on H20 and A100 systems (tensor-parallel four for
+7B, eight for 14B). Keep hardware and software conditions attached to those
+numbers: 14B/H20 timings do not carry over to the 7B checkpoint, and some
+reported production optimizations live in BladeLLM rather than the open custom
+vLLM branch.[^inference]
 
 ## Limits and lessons
 

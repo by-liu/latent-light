@@ -1,7 +1,7 @@
 ---
 title: Qwen3.8-Flash-Next
 description: A hybrid backbone that combines recurrent memory, sparse retrieval, gated residual paths and stability-aware optimization.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -34,9 +34,18 @@ Study scope: the report **On the Design of Qwen3.8-Next Architecture**, version 
 
 ## Identity and evidence boundary
 
-The first-party repository links both this report and this exact Hugging Face release. Its earlier repository PDF and the later arXiv version have different cover dates/layouts; this page consistently uses arXiv version 1 for claims and figures. The config's internal architecture name is Qwen4ExpForConditionalGeneration. That implementation identifier is not a separate consumer-facing release.[^repository][^config]
+The official repository links both this report and the Hugging Face release.
+Because the earlier repository PDF and the later arXiv version differ slightly
+in cover date and layout, this study uses arXiv version 1 consistently for all
+claims and figures. The checkpoint config registers the model under the internal
+class name `Qwen4ExpForConditionalGeneration`, which is simply its
+implementation identifier.[^repository][^config]
 
-The released artifact contains a vision encoder and supports image/video inputs. However, the report's central architecture and controlled experiments concern the language backbone. Visual preprocessing, the complete multimodal curriculum, SFT and RL details should not be invented from another Qwen report. This study is therefore deep on the disclosed backbone, explicit about the missing release recipe.[^report][^card]
+While the released checkpoint includes a vision encoder for image and video
+inputs, the accompanying report focuses almost entirely on the language
+backbone and its pretraining ablations. Because visual preprocessing and the
+multimodal SFT/RL recipe are not disclosed in this report, the analysis below
+concentrates on the documented language backbone.[^report][^card]
 
 ## Architecture: several forms of memory
 
@@ -58,13 +67,29 @@ The tokenizer and chat template establish the input sequence. Token embeddings e
 
 ### Gated DeltaNet: update a compact state
 
-The selected GDN has 16 query/key heads and 48 value heads, each of width 128. A short depthwise convolution mixes local Q/K/V information; Q and K are L2-normalized for the delta update. Three value heads share each query/key head. The output is normalized and sigmoid-gated.[^config][^code][^architecture]
+Rather than storing every past token in a growing KV cache, Gated DeltaNet
+(GDN) compresses recent context into a fixed-size matrix per head and updates
+it with a delta rule. To give that compact state more value capacity without
+multiplying key dimensions, each GDN layer pairs 16 query/key heads with 48
+value heads of width 128 (three value heads sharing each query/key head). A
+short depthwise convolution mixes local Q/K/V features, queries and keys are
+L2-normalized for stable updates, and outputs are normalized and
+sigmoid-gated.[^config][^code][^architecture]
 
-For one head, a compatible state orientation is <MathExpression tex="S_t\in\mathbb{R}^{d_k\times d_v}" /> with normalized <MathExpression tex="k_t" />. Decay first and correction second give:[^architecture][^code]
+For one head with state matrix <MathExpression tex="S_t\in\mathbb{R}^{d_k\times d_v}" />
+and normalized key <MathExpression tex="k_t" />, [Equation (1)](#equation-1)
+decays prior memory by <MathExpression tex="\alpha_t" />, erases the old
+projection along <MathExpression tex="k_t" />, and writes the new value
+<MathExpression tex="v_t" /> with step size <MathExpression tex="\beta_t" />:[^architecture][^code]
 
 <MathExpression display number="1" tex="S_t=\alpha_t(I-\beta_t k_tk_t^{\mathsf T})S_{t-1}+\beta_t k_tv_t^{\mathsf T},\qquad o_t=S_t^{\mathsf T}q_t" />
 
-The delta term corrects the value predicted from the current key instead of endlessly adding outer products. Decay controls retained history. GDN state size is fixed with sequence length, but the entire hybrid model's state is not fixed because QSA still stores token history. Training uses parallel/chunked kernels; decoding can use the recurrence.[^architecture][^code]
+Because the delta correction in [Equation (1)](#equation-1) overwrites stale
+associations along the current key rather than endlessly accumulating outer
+products, the fixed-size state stays sharper over long runs. Training evaluates
+this update with parallel chunked kernels, while decoding steps through the
+recurrence directly. GDN itself has constant state size, though the hybrid
+model as a whole still grows its KV history in the QSA layers.[^architecture][^code]
 
 ## QSA: cheap selection, exact attention on selected tokens
 
@@ -82,29 +107,78 @@ The delta term corrects the value predicted from the current key instead of endl
 
 As [Figure 2](#figure-2) shows, compression belongs to selection. The indexer mean-pools four-token key blocks **before** normalization and RoPE, scores them with four query heads and one key head, and selects up to 512 complete blocks. The incomplete visible tail is added separately, so the practical selection can include up to three tokens beyond the nominal 2,048-token budget. Future-containing blocks are not valid candidates.[^qsa][^config][^code]
 
-Core attention then uses original, unpooled keys and values. Its 24 query heads share two KV heads of width 256. Partial RoPE rotates 64 dimensions; the remaining dimensions are not rotated. A sigmoid output gate modulates the result.[^config][^code]
+Core attention then reads the original, unpooled keys and values for those
+selected blocks. To keep the QSA KV footprint small while preserving high
+head-level expressivity, it uses 24 query heads sharing two KV heads of width
+256, with partial RoPE rotating 64 dimensions and leaving the rest unrotated,
+followed by a sigmoid output gate.[^config][^code]
 
-The compressed indexer still compares queries against the compressed past: its prefill work retains an <MathExpression tex="n^2/r" /> component for compression ratio <MathExpression tex="r=4" />. The core stage is approximately proportional to <MathExpression tex="nK" /> for fixed selected-token budget <MathExpression tex="K" />. Calling the whole model “linear attention” would hide this quadratic selection component. The inspected generic Transformers fallback also constructs a dense-shaped mask and uses explicit selection loops; production sparse-kernel performance cannot be inferred from that reference path.[^qsa][^code]
+Keep the asymptotic split clear: while core attention scales roughly as
+<MathExpression tex="nK" /> for fixed selected-token budget
+<MathExpression tex="K" />, the compressed indexer still compares queries
+against all pooled past blocks, retaining an <MathExpression tex="n^2/r" />
+prefill term for compression ratio <MathExpression tex="r=4" />. Calling the
+backbone pure linear attention would obscure that quadratic selector cost. Note
+also that the generic Transformers reference path materializes a dense mask
+with explicit selection loops, so production sparse-kernel speed requires
+dedicated kernels.[^qsa][^code]
 
 ### Learn the selector before trusting it
 
-QSA continued pretraining first freezes the backbone and trains the indexer for 1,000 steps on batches of eight 256K sequences, approximately 2B tokens, LR 1e-3. A joint stage follows for 8,000 steps with batches of 96 sequences, approximately 200B tokens, LR 2.5e-5. These disclosed stages are not the full original pretraining budget.[^qsa]
+QSA continued pretraining converts the backbone in two disclosed stages (separate
+from the full original pretraining run): first freezing the backbone to train
+the indexer for 1,000 steps on batches of eight 256K sequences (about 2B tokens,
+LR 1e-3), then jointly training for 8,000 steps on batches of 96 sequences
+(about 200B tokens, LR 2.5e-5).[^qsa]
 
-The selector learns from the attention distribution rather than from arbitrary top-k positions. The report's later experiments investigate reusing index selections across speculative MTP steps. That reduces repeated selection work; it does not remove verification of drafted tokens.[^qsa]
+The selector learns from the full attention distribution rather than arbitrary
+top-k positions. Later experiments also reuse index selections across
+speculative MTP draft steps, cutting repeated selection work while still
+verifying every drafted token.[^qsa]
 
 ## Gated Residual and hashed n-grams
 
-Four residual branches provide multiple feature routes. Branchwise normalization precedes a low-rank read-gate network of width 320; sigmoid gates weight each branch/channel, and the branches are averaged into the sublayer input. A separate scalar gate per branch, scaled as two times sigmoid, controls writing the update. There is no unconstrained learned matrix continuously remapping every residual branch into every other branch.[^gr][^config][^code]
+Multi-branch residual streams can boost representational capacity, but
+unconstrained branch-mixing matrices can destabilize deep training. Gated
+Residual avoids that instability by routing four residual branches through
+bounded learned gates: branchwise normalization feeds a low-rank read-gate
+network of width 320, sigmoid gates weight each branch and channel, and the
+averaged result enters the sublayer. A separate scalar gate per branch (scaled
+as two times sigmoid) then controls how strongly the sublayer's update is
+written back.[^gr][^config][^code]
 
-The n-gram component hashes local bigrams and trigrams into multiple embedding tables: eight lookup heads per order, 16 total, injected at layer two. A base table size near 20M is a hash-table sizing parameter, not a 20M-word vocabulary. Hash collisions are possible. The component offers large stored capacity with sparse lookup; it still requires storing or moving those weights. Deterministic addressing allows host-memory offloading and asynchronous prefetch. Placement at layer two overlaps the prefetch with first-layer computation rather than requiring every table to reside on the accelerator.[^ngram][^config][^code]
+The n-gram component hashes local bigrams and trigrams into multiple embedding
+tables (eight lookup heads per order, 16 total) injected at layer two. Its
+roughly 20M base table size is a hash-table capacity parameter rather than a
+20M-word vocabulary, so hash collisions can occur. Placing the injection at
+layer two is a deliberate systems choice: deterministic hash addressing lets
+the runtime offload the 51B embedding tables to host memory and asynchronously
+prefetch lookups during layer-one execution.[^ngram][^config][^code]
 
-The authors find that lower loss from larger n-gram tables is not uniformly matched by downstream gains. Restricting residual reads to the two highest-gated branches barely changes pretraining metrics but degrades quality after post-training, so the authors reject it. These negative results matter: not every seemingly efficient capacity mechanism survives alignment. For the adopted dense branch reads, the authors instead store residual branches in FP8 to halve residual traffic relative to BF16, and fuse normalization/read and write kernels. This is reported implementation behavior, not a precision experiment reproduced here.[^ngram][^gr]
+Two negative results in the report highlight why downstream validation matters
+as much as pretraining loss: scaling n-gram tables lowers loss more reliably
+than it lifts downstream scores, and restricting residual reads to the top two
+branches barely moves pretraining metrics yet hurts post-trained quality, so
+the authors keep dense four-branch reads. To offset the bandwidth cost of dense
+reads, they store residual branches in FP8 (halving traffic relative to BF16)
+and fuse the normalization, read, and write kernels.[^ngram][^gr]
 
 ## Optimization and stability
 
-Muon handles suitable matrix parameters using a Nesterov-style momentum update and eight Polar Express/Newton–Schulz orthogonalization iterations. Fused matrices are split into meaningful head or gated-FFN components for optimizer treatment. Embeddings, output heads, routers and low-rank residual-gate parameters use AdamW; n-gram embeddings use Adam without weight decay.[^optimizer]
+Muon updates eligible matrix parameters using Nesterov-style momentum and eight
+Polar Express / Newton–Schulz orthogonalization iterations, splitting fused
+matrices into individual head or gated-FFN blocks before orthogonalization.
+Embeddings, output heads, routers, and low-rank residual-gate parameters stay
+on AdamW, while n-gram embeddings use Adam without weight decay.[^optimizer]
 
-Optimizer state allocation and kernels are also redesigned around matrix shape, not only equal parameter counts. Distributed Polar Express scheduling and CUDA Graphs reduce communication/small-operation overhead. Batch-size and learning-rate scaling laws are refit for the changed architecture and optimizer. Starting at the target batch works as well as ramping it while avoiding the ramp's extra 18.8% optimizer steps in the reported comparison. The report's learning-rate sweeps are architecture experiments; their “optimal LR” should not be silently treated as the released checkpoint's complete training configuration.[^optimizer]
+Optimizer state allocation and kernels are tailored to matrix shape rather than
+equal parameter counts, with distributed Polar Express scheduling and CUDA
+Graphs cutting launch and communication overhead. Refitting batch-size and
+learning-rate scaling laws for this architecture and optimizer also showed that
+starting directly at the target batch size matches a batch-size ramp while
+avoiding 18.8% extra optimizer steps. Note that the report's learning-rate
+sweeps belong to controlled architecture experiments rather than disclosing the
+full production training schedule.[^optimizer]
 
 <FocusCanvas size="diagram" label="Original controlled learning-rate stress plots compare AdamW on the prior structure, Muon on that structure and Muon with gated residual at two and four times the optimal learning rate.">
 <SourceFigure id="figure-3" src="/figures/model-studies/qwen3-8-flash-next/report-stability.png" alt="Two original training-loss plots at two and four times the optimal learning rate show stability differences between AdamW, Muon and Muon plus Gated Residual." minWidth={1000}>
@@ -118,7 +192,11 @@ Optimizer state allocation and kernels are also redesigned around matrix shape, 
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 3](#figure-3) is a controlled smaller-model experiment, not a loss trace from the final 125B backbone. In the 28-layer MoE four-times-LR stress setting, the combined Muon/Gated Residual design records zero counted loss spikes versus 183 for the AdamW prior structure per 10K steps. Separate gate-focused experiments help disentangle gating from changing the entire optimizer/architecture package.[^optimizer]
+[Figure 3](#figure-3) comes from a controlled 28-layer MoE stress test rather
+than the final 125B run. At four times the optimal learning rate, Muon plus
+Gated Residual records zero loss spikes per 10K steps versus 183 for the prior
+AdamW structure, while separate gate-only ablations isolate the stability gain
+of gating from the optimizer switch.[^optimizer]
 
 ## Evaluation: separate ablations, release scores and kernels
 
@@ -129,13 +207,24 @@ Optimizer state allocation and kernels are also redesigned around matrix shape, 
 | Does sparse conversion preserve every score? | QSA comparison average 75.9 to 76.8, while MMMLU declines from 81.8 to 81.1.[^qsa] |
 | How does the released base compare? | Report Table 11 leads its prior 397B-A17B base on eight of 14 tasks. The authors report about nine times fewer training FLOPs in that comparison; full training data/compute accounting is not disclosed.[^evaluation] |
 
-The report gives 7.6× prefill and 4.9× decode kernel speedups at 1M against its FlashInfer dense baseline. Prefill measures the final 16K chunk at batch one; decode uses batch four and next-n four, including MTP. The paragraph does not identify enough hardware detail to turn these into portable latency promises, and they are not end-to-end application benchmarks.[^qsa]
+At 1M context, the report measures 7.6× prefill and 4.9× decode kernel speedups
+over its FlashInfer dense baseline (prefill on the final 16K chunk at batch
+one; decode at batch four with next-n four including MTP). Because the report
+omits full hardware details for those microbenchmarks, treat them as kernel-level
+comparisons rather than end-to-end serving latency guarantees.[^qsa]
 
 ## Limits and lessons
 
-The backbone report does not fully disclose the released artifact's multimodal post-training data, preference/RL recipe or vision-to-language training. A NoPE variant reportedly develops problematic endless generation after post-training. N-gram scale, residual shortcuts and positional choices all require downstream checks, not only training loss.[^report]
+The backbone report leaves the released checkpoint's multimodal post-training
+data, preference/RL recipe, and vision-to-language training largely
+undisclosed. It also notes that a NoPE variant developed endless-generation
+failures after post-training, reinforcing the lesson that positional choices,
+n-gram scaling, and residual shortcuts all require post-training validation
+beyond pretraining loss.[^report]
 
-The license also matters operationally: this is publicly downloadable, but not an unrestricted Apache-style artifact. Read its commercial-service and large-scale conditions before redistribution or deployment; no legal conclusion is supplied here.[^license]
+Operationally, note the license: the checkpoint is publicly downloadable under
+**Qwen Community License 1.0** rather than Apache-2.0, with additional terms
+for certain scale thresholds and commercial services.[^license]
 
 The architectural lesson is to assign different jobs to different memories, then evaluate both quality and the stability of learning those jobs. Sparse compute, persistent storage and reference implementation overhead remain different quantities. [Architectural Evolution](/architectures/evolution/) provides the wider attention/memory context; [Qwen3](/architectures/models/qwen3/) supplies an earlier expert-model comparison.
 

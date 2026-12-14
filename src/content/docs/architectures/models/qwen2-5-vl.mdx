@@ -1,11 +1,12 @@
 ---
 title: Qwen2.5-VL
 description: Dynamic-resolution vision with windowed computation, absolute video time and structured document outputs.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
 import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
+import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://arxiv.org/pdf/2502.13923v1" modelHref="https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct" modelName="Qwen/Qwen2.5-VL-7B-Instruct" />
 
@@ -49,17 +50,25 @@ Study scope: original report version 1 and **7B Instruct**. Configuration, proce
 
 [Figure 1](#figure-1) is best read from pixels upward. The processor resizes while retaining aspect ratio within pixel bounds and makes spatial dimensions compatible with patching and merging. A 3D convolution embeds 2×14×14 tubes. Still images are handled with repeated frames for the temporal patching interface. The ViT performs local/global visual computation; four neighboring spatial features are concatenated and projected to language width. They replace the corresponding image/video placeholder positions in the language embeddings.[^processor][^code]
 
-The selected merger therefore transforms four 1,280-wide features into a 5,120-wide vector, then uses a two-layer MLP to produce one 3,584-wide decoder token. Window reordering is reversed after the merger, so language-facing features retain the appropriate spatial sequence.[^config][^code]
+The selected merger therefore transforms four 1,280-wide features into a 5,120-wide vector, then uses a two-layer MLP to produce one 3,584-wide decoder token. Window reordering is reversed after the merger, so language-facing features retain the appropriate spatial sequence. [Figure 2](#figure-2) traces one image or video frame through these exact dimension changes.[^config][^code]
+
+<FocusCanvas size="wide" label="Qwen2.5-VL pixel-to-decoder pipeline: dynamic resize, 3D tube patching, windowed and global ViT blocks, 2x2 merger, and MRoPE language decoder">
+<ModelFlow id="figure-2" title="Qwen2.5-VL (7B): how raw pixels become decoder tokens" lanesJson='[{"label":"Visual tokenization and projection","note":"Each merged decoder token represents a 28x28 pixel region (2x2 patches of 14x14); windowing cuts cost in 28 of 32 ViT layers.","steps":[{"label":"Smart resize","detail":"Preserves aspect ratio; aligns H and W to multiples of 28 px"},{"label":"3D Conv tubes","detail":"2x14x14 patches (still images duplicate frame) into width 1,280"},{"label":"32-layer ViT","detail":"28 windowed layers (8x8 patches) + 4 full layers at indices 7, 15, 23, 31","accent":true},{"label":"2x2 MLP merger","detail":"4 x 1,280 → 5,120 → 3,584 decoder width; restores spatial order"},{"label":"Qwen2.5 decoder","detail":"Placeholder slots replaced; absolute-time MRoPE assigns (t, h, w) positions"}]}]' footer="Dimensions verified from the Qwen2.5-VL-7B-Instruct config and Transformers 4.57.1 modeling code.">
+
+**Figure 2.** End-to-end visual tokenization path from resized pixels to decoder embeddings in Qwen2.5-VL-7B. Original synthesis from config and code inspection.[^config][^code]
+
+</ModelFlow>
+</FocusCanvas>
 
 ### Windowing changes cost, not the whole model's order
 
-The window size is 112×112 pixels, or 8×8 raw spatial patches. Full attention runs at zero-based vision layers 7, 15, 23 and 31; the other 28 layers use windows. The full layers attend across a frame's spatial patch grid, not indiscriminately across the complete video timeline.[^config][^code]
+The window size is 112×112 pixels, or 8×8 raw spatial patches. Full attention runs at zero-based vision layers 7, 15, 23 and 31; the other 28 layers use windows. The full layers attend across a frame's spatial patch grid rather than across the entire video timeline.[^config][^code]
 
-For an illustrative resized still image of 448×672 pixels, the raw grid is 32×48: 1,536 patch features become 384 decoder tokens after 2×2 merging. Image boundary markers add two positions. This is a local derivation, not a measured example from the report:[^config][^processor]
+For an illustrative resized still image of 448×672 pixels, the raw grid is 32×48: 1,536 patch features become 384 decoder tokens after 2×2 merging, plus two image boundary markers. [Equation (1)](#equation-1) shows this local derivation from the processor and config:[^config][^processor]
 
 <MathExpression display number="1" tex="N_{\mathrm{visual}}=\frac{448}{14}\times\frac{672}{14}\div4=384" />
 
-Twenty-four complete windows contain 64 patches each. Local attention scores scale with roughly <MathExpression tex="N\times64" /> per local layer, while the four global layers still scale with <MathExpression tex="N^2" />. Windowing reduces most vision-layer work; it does not make the entire vision encoder or language decoder linear.
+Twenty-four complete windows contain 64 patches each. Local attention scores scale with roughly <MathExpression tex="N\times64" /> per local layer, while the four global layers still scale with <MathExpression tex="N^2" />. Windowing cuts most vision-layer work, though those four global layers and the language decoder itself remain quadratic in token count.
 
 <details>
 <summary>Report and released configuration are not identical</summary>
@@ -72,11 +81,11 @@ Report Table 1 lists a ViT intermediate width of 3,456; the selected config cont
 
 Qwen2-VL's temporal positions followed frame order. If the same event is sampled at different FPS, its frame index changes. Qwen2.5-VL trains with variable FPS and converts temporal grid positions to elapsed-time positions. Spatial height/width positions remain part of MRoPE; text receives ordinary sequence positions.[^architecture]
 
-In the selected processor, a temporal tube's duration is temporal-patch-size divided by sampling FPS. The selected config uses two temporal position units per second. Thus the intended rule for tube index <MathExpression tex="j" /> and FPS <MathExpression tex="f" /> is:[^processor][^config][^code]
+In the selected processor, a temporal tube's duration is temporal-patch-size divided by sampling FPS. The selected config uses two temporal position units per second, giving [Equation (2)](#equation-2) for tube index <MathExpression tex="j" /> and sampling rate <MathExpression tex="f" />:[^processor][^config][^code]
 
 <MathExpression display number="2" tex="t_j=j\times\frac{2}{f}\times2" />
 
-The first two is frames per tube; the second is position units per second. This improves consistency across sampling rates but does not recover information in unsampled frames or establish timestamp precision beyond the position discretization.
+In [Equation (2)](#equation-2), the first factor of two is frames per tube and the second is position units per second. Mapping grid indices to physical seconds keeps event timing consistent across sampling rates, while remaining bounded by which frames were sampled and the half-second discretization.
 
 <details>
 <summary>A concrete implementation caveat in Transformers 4.57.1</summary>

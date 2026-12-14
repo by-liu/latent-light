@@ -1,7 +1,7 @@
 ---
 title: Position and Long Context
 description: Separate matching geometry, trained context, visible evidence and useful recall.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -15,22 +15,28 @@ separate when reading a long context claim.
 
 ## Position changes matching geometry
 
-The original Transformer adds sinusoidal position vectors to embeddings.
-RoPE instead rotates query and key feature pairs before their dot product.
-It exposes relative displacement through matching geometry rather than
-adding another vector to the residual stream.[^transformer][^rope]
+The original Transformer adds sinusoidal position vectors directly to token
+embeddings. **RoPE (Rotary Position Embedding)** instead rotates query and key
+feature pairs before their dot product, injecting relative distance directly
+into the attention score rather than crowding the residual stream.[^transformer][^rope]
 
-For one feature pair, with column vectors q and k:
+For one 2D feature pair with column vectors <MathExpression tex="q" /> and
+<MathExpression tex="k" />, [Equation (1)](#equation-1) defines the rotation
+matrix:
 
 <MathExpression display number="1" tex="R(a)=\begin{bmatrix}\cos a&-\sin a\\\sin a&\cos a\end{bmatrix}" />
 
-At positions m and n, the rotated dot product becomes:
+At positions <MathExpression tex="m" /> and <MathExpression tex="n" />, the
+rotated dot product simplifies to [Equation (2)](#equation-2):
 
 <MathExpression display number="2" tex="\bigl(R(m\theta)q\bigr)^\top R(n\theta)k=q^\top R\bigl((n-m)\theta\bigr)k" />
 
-θ is the frequency for this pair. [Equation (2)](#equation-2) follows from
-the orthogonality of rotation. Real heads contain many pairs with different
-frequencies; content still determines the score.[^rope]
+Here <MathExpression tex="\theta" /> is the rotation frequency for this pair.
+Because rotation matrices are orthogonal, the absolute positions
+<MathExpression tex="m" /> and <MathExpression tex="n" /> collapse into their
+relative offset <MathExpression tex="n - m" />. Real attention heads stack many
+pairs at different frequencies: fast-rotating pairs track nearby syntax while
+slow-rotating pairs carry coarse long-range distance.[^rope]
 
 <FocusCanvas size="diagram" label="Two rotary examples with the same relative position">
 <ArchitectureAtlas kind="rope" id="figure-1">
@@ -57,26 +63,17 @@ This is an interpretation framework used here, not a performance table.
 Compare it with [Attention and memory](/architectures/evolution/attention-and-memory/),
 which explains how visibility and storage change.
 
-### Extend the learned positional regime
+### How real models extend context (and where they differ)
 
-YaRN adjusts RoPE frequencies by their wavelength regimes and applies
-attention scaling. It pairs that adaptation with additional training, rather
-than establish a universal rule that changing one configuration value is enough.[^yarn]
-[DeepSeek-V2](/architectures/models/deepseek-v2/) and
-[Qwen2.5 1M](/architectures/models/qwen2-5-1m/) show why trained length,
-extension technique, accepted length, and evaluation length must be recorded separately.
+Extending a model from 4K to 128K or 1M tokens is rarely a single config flip.
+Compare how three studied models stretch their positional regime:
 
-Qwen2.5-1M also uses Dual Chunk Attention: it remaps within-chunk, neighboring
-and distant positional relationships to ranges seen during training. This is
-not KV compression or simply dropping distant tokens. Remapping can make
-distinct long distances look similar; useful recall still needs evaluation.[^qwen1m]
-
-### Let depth carry information beyond a local window
-
-In Mistral's sliding attention, a layer reads nearby positions, while
-representations can carry information farther through stacked layers.[^mistral]
-A theoretical path does not guarantee that the necessary detail survives it.
-Local visibility and successful distant recall are different claims.
+| Strategy | Concrete study | What changes | Practical caveat |
+| --- | --- | --- | --- |
+| Higher RoPE base + staged training | [Qwen2.5](/architectures/models/qwen2-5/) / [Llama 3.1](/architectures/models/llama-3/) | Raises RoPE base (e.g., 10K to 1M) during continued long-context training | Requires matching long-context data; config limits still cap inference |
+| YaRN frequency scaling | [DeepSeek-V2](/architectures/models/deepseek-v2/) / [Qwen2.5](/architectures/models/qwen2-5/) | Scales RoPE frequencies by wavelength band plus attention temperature[^yarn] | Must be honored by the serving backend, not just the model card |
+| Dual Chunk Attention | [Qwen2.5 1M](/architectures/models/qwen2-5-1m/) | Remaps within-chunk, neighbor and distant offsets into trained ranges[^qwen1m] | Remapping can blur distinct far-apart distances; verify multi-hop recall |
+| Sliding window + depth | [Mistral 7B](/architectures/models/mistral-7b/) / [Gemma 3](/architectures/models/gemma-3/) | Restricts local layers to a fixed window while information flows across depth[^mistral] | Theoretical receptive field grows with depth, but fine details can still wash out |
 
 ## Images and video need coordinates, not just indices
 

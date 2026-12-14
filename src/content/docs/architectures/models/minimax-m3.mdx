@@ -1,11 +1,12 @@
 ---
 title: MiniMax M3 and Sparse Attention
 description: Learned block selection, exact sparse lookup and the boundary between an attention study and a released native VLM.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
 import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
+import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://arxiv.org/pdf/2606.13392v2" modelHref="https://huggingface.co/MiniMaxAI/MiniMax-M3" modelName="MiniMaxAI/MiniMax-M3" />
 
@@ -56,21 +57,29 @@ The main branch applies normal scaled softmax attention to the selected original
 
 ## Training a nondifferentiable selection
 
-Top K does not give the selector a useful direct language model gradient. MSA aligns index probabilities with the average main attention probabilities of the query heads in each group, evaluated over selected visible tokens:[^report]
+Top K block selection is discrete, so it does not pass a useful language-model gradient back into the selector. MSA solves this with the auxiliary KL objective in [Equation (1)](#equation-1), aligning index probabilities with the average main attention probabilities of the query heads in each GQA group over the selected visible tokens:[^report]
 
 <MathExpression display number="1" tex="\mathcal L_{\mathrm{KL}}=\frac{1}{NH_{kv}}\sum_{i,r}D_{\mathrm{KL}}\!\left(\operatorname{sg}(P_i^{(r)})\,\|\,P_i^{\mathrm{idx},(r)}\right)" />
 
-The teacher probability is detached. The index branch input hidden states are also detached, so this auxiliary objective updates its index projections rather than the backbone. The language modeling objective still trains the main network. Warmup runs full attention while the new selector learns, then switches to sparse lookup.[^report]
+Both the teacher probabilities and the index branch's input hidden states are detached (<MathExpression tex="\operatorname{sg}" />), so [Equation (1)](#equation-1) trains only the lightweight index projections while the standard language modeling loss trains the backbone. As [Figure 2](#figure-2) illustrates, warmup runs full attention while the selector learns to imitate group-level attention, then switches the main branch to sparse block lookup.[^report]
 
-The controlled native sparse model uses 40B warmup tokens within a 3T budget. The conversion experiment starts from a 2.6T full attention model and spends 400B more tokens, including 40B warmup, after adding MSA. These are two distinct paths to the **same total experimental budget**, not 3T plus all the listed stages.[^report]
+<FocusCanvas size="wide" label="MiniMax Sparse Attention training and execution flow: warmup, detached KL alignment, group-level top-K block selection, and exact sparse softmax">
+<ModelFlow id="figure-2" title="How MSA trains and runs a nondifferentiable block selector" lanesJson='[{"label":"Training schedule (3T controlled study)","note":"Warmup lets the selector converge before masking begins; native and converted runs share the same 3T budget.","steps":[{"label":"1. Warmup (40B)","detail":"Full softmax attention runs while index branch learns from detached group averages"},{"label":"2. Sparse phase","detail":"Main branch switches to top-K blocks; LM loss trains backbone while KL trains indexer","accent":true}]},{"label":"Per-query sparse execution","note":"Each GQA group picks its own K blocks (block size 128, K = 16, at most 2,048 tokens).","steps":[{"label":"Index score & pool","detail":"Lightweight index scores causal keys and max-pools into 128-token blocks"},{"label":"Top-K + local slot","detail":"Selects top blocks per KV group; reserves 1 of K slots for the current local block","accent":true},{"label":"Exact sparse softmax","detail":"Main QKV branch attends exactly over the selected original keys and values"}]}]' footer="Training schedule and block parameters reflect the controlled 109B MSA report study; released M3 (428B) uses the same mechanism with undisclosed full training totals.">
+
+**Figure 2.** Detached KL selector training and per-group sparse lookup in MiniMax Sparse Attention. Original synthesis from Sections 3–5.[^report]
+
+</ModelFlow>
+</FocusCanvas>
+
+The controlled native sparse model spends 40B warmup tokens inside its 3T budget. The conversion experiment starts from a 2.6T full-attention checkpoint and adds 400B more tokens (including 40B warmup) after inserting MSA, giving two distinct paths to the **same 3T total experimental budget**.[^report]
 
 ## Why this is not fully linear attention
 
-The selected main attention cost stays bounded per query when K and block size B are fixed. However, the index still scores the full causal history. The report gives the attention FLOP model:[^report]
+The selected main attention cost stays bounded per query when <MathExpression tex="K" /> and block size <MathExpression tex="B" /> are fixed, because the main branch reads at most <MathExpression tex="KB" /> tokens. However, the index branch still scores every causally visible key across the full history. [Equation (2)](#equation-2) compares the attention FLOPs of MSA against standard GQA:[^report]
 
 <MathExpression display number="2" tex="F_{\mathrm{MSA}}=H_{kv}d_{\mathrm{idx}}N^2+4H_qd_hNKB,\qquad F_{\mathrm{GQA}}=2H_qd_hN^2" />
 
-Equation (2) excludes projections, experts and the vision path. The index coefficient is much smaller, but its <MathExpression tex="N^2" /> term remains. Unlike M1's recurrent layers, MSA also retains history needed for future content dependent retrieval. A fixed selected read budget is **not** a fixed size full history cache.[^report]
+[Equation (2)](#equation-2) covers attention only (excluding projections, experts, and vision). The index coefficient is far smaller than <MathExpression tex="2H_qd_h" />, yet its <MathExpression tex="N^2" /> term remains. Unlike M1's recurrent layers, MSA also keeps historical keys and values in memory so future queries can retrieve them by content, so a bounded read budget does not imply a constant-size KV cache.[^report]
 
 The kernels avoid a needless softmax before top K because it preserves score ordering, and arrange sparse attention around KV blocks to improve reuse. They still incur indexing, gather, materialization and load balancing overhead. The report's 28.4 times attention FLOP reduction at 1M becomes 14.2 times prefill and 7.6 times decode attention kernel speedup on H800, under that experiment's head configuration. Neither is a whole model or application speed guarantee.[^report]
 
@@ -92,6 +101,14 @@ At matched budgets, native MSA and full attention training loss curves remain cl
 
 Those results support the mechanism's feasibility at the tested scale. They do not establish that the released M3 inherits every controlled result, or that sparse lookup always preserves a document's small but decisive detail. Applications should test long evidence combination, image text alignment and retrieval failures, not only needle recall.[^report]
 
+## Follow-up: MiniMax M3.1 Flash (October 2026)
+
+On October 19, 2026, MiniMax released **MiniMax M3.1 Flash** (`MiniMaxAI/MiniMax-M3.1-Flash`), a serving- and efficiency-focused update built on the M3 native multimodal MoE foundation.[^m31flash]
+
+M3.1 Flash keeps M3's parameter scale (~428B total and ~23B active across a 60-layer backbone), native text-image-video interface, and 1M-token context window, while extending MiniMax Sparse Attention (MSA) across the full model. Three system-level changes drive its speed and cost profile: hybrid quantization-aware training that uses **NVFP4 (W4A4)** for routed MoE experts and **MXFP8** for dense paths, **DSpark** speculative decoding in place of earlier EAGLE-style multi-token prediction, and five configurable reasoning effort tiers (`low`, `medium`, `high`, `xhigh`, and `max`).[^m31flash][^m31nvidia]
+
+MiniMax reports nearly 3x faster online inference and roughly 70% lower usage cost relative to M3, with third-party deployments reporting over 200 tokens per second. As with M3, treat these figures as release-level serving numbers rather than controlled ablations from the June 2026 MSA paper.[^m31flash][^m31nvidia]
+
 ## Terms and reusable lessons
 
 The selected M3 weights use the MiniMax Community License, not Apache 2.0. Its inspected terms have commercial attribution and notice requirements, with separate authorization above a stated revenue threshold. Review the actual terms for an intended deployment; this study is not legal advice. Report artwork is treated separately.[^license][^figure]
@@ -104,3 +121,5 @@ M3's useful pattern is **learn a cheap search path, preserve an exact read path,
 [^processor]: MiniMax. [Image processor](https://huggingface.co/MiniMaxAI/MiniMax-M3/blob/f0e1c1e04d40177e4673a22097036854f536e9c0/image_processor.py), [processing wrapper](https://huggingface.co/MiniMaxAI/MiniMax-M3/blob/f0e1c1e04d40177e4673a22097036854f536e9c0/processing_minimax.py) and [preprocessing metadata](https://huggingface.co/MiniMaxAI/MiniMax-M3/blob/f0e1c1e04d40177e4673a22097036854f536e9c0/preprocessor_config.json). Source inspected, not executed; wrapper specific compression behavior remains untested.
 [^license]: MiniMax. [M3 Community License](https://huggingface.co/MiniMaxAI/MiniMax-M3/blob/f0e1c1e04d40177e4673a22097036854f536e9c0/LICENSE), inspected for the selected snapshot.
 [^figure]: [Original figure crop, attribution and specific reuse assessment](/figures/model-studies/minimax-m3/SOURCES.md). Copyright remains with MiniMax; no permissive report artwork grant is inferred.
+[^m31flash]: MiniMax. [MiniMax-M3.1-Flash model card](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash), October 19, 2026 release: ~428B total / ~23B active native multimodal MoE, full-model MSA, 1M context, QAT, and DSpark speculative decoding. Inspected December 13, 2026.
+[^m31nvidia]: NVIDIA. [MiniMax M3.1 Flash deployment and quantization notes](https://build.nvidia.com/minimaxai/minimax-m3.1-flash), hybrid NVFP4 (W4A4) routed experts with MXFP8 dense paths and five reasoning effort tiers. Inspected December 13, 2026.

@@ -1,7 +1,7 @@
 ---
 title: "LLaVA"
 description: "Trace visual instruction tuning from a simple CLIP projector to the stronger LLaVA-1.5 baseline."
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -44,12 +44,12 @@ LLaVA settings are named separately rather than mixed into this checkpoint.
 
 | Dimension | Value and scope |
 | --- | --- |
-| Model size | A **7B class Vicuna language backbone**, plus a CLIP ViT-L/14 vision encoder and projector. The name is not an exact total parameter count for the combined VLM.[^card][^config] |
-| Visual input | **336 × 336** padded and resized image; **576 patch features** at width 1,024; two layer projector to language width 4,096.[^config][^code] |
-| Alignment data | **558K** filtered image and text pairs for 1.5. Original paper uses **595K** CC3M pairs instead.[^card][^original][^improved] |
-| Instruction data | **665K** training conversations in the 1.5 report, mixing visual instructions, academic tasks and language conversation. Counts are mixture samples, not unique images.[^improved] |
-| Context | Released config supports **4,096 positions**. Visual patch positions consume this sequence budget; configured capacity does not establish equally reliable answers at every length.[^config][^code] |
-| Training compute | The 1.5 recipe reports about **6 hours alignment plus 20 hours instruction tuning on 8 A100 GPUs**. This is the authors' recipe cost, not a measured 7B deployment or total backbone pretraining cost.[^improved] |
+| Model size | A **7B class Vicuna language backbone**, paired with a CLIP ViT-L/14 vision encoder and two-layer MLP projector (the "7B" label names the language backbone rather than the combined total).[^card][^config] |
+| Visual input | **336 × 336** padded and resized image; **576 patch features** at width 1,024; two-layer projector to language width 4,096.[^config][^code] |
+| Alignment data | **558K** filtered image and text pairs for 1.5. The original paper uses **595K** CC3M pairs instead.[^card][^original][^improved] |
+| Instruction data | **665K** training conversations in the 1.5 report, mixing visual instructions, academic tasks, and text-only dialogue (counted by conversation sample rather than unique images).[^improved] |
+| Context | Released config supports **4,096 positions**, shared between visual patch vectors and text tokens.[^config][^code] |
+| Training compute | The 1.5 recipe reports about **6 hours alignment plus 20 hours instruction tuning on 8 A100 GPUs** for multimodal training (excluding upstream CLIP and Llama 2 pretraining).[^improved] |
 
 ## Original LLaVA and version 1.5
 
@@ -68,8 +68,9 @@ from the symbolic descriptions.[^original]
 | Data emphasis | 158K generated visual instruction samples | Broader task mixture plus response format prompts |
 
 These distinctions follow the two reports and released card. The separate
-1.5-HD extension adds image tiling and global context; its variable resolution
-path is not the fixed 336 pixel checkpoint described below.[^original][^improved][^card]
+1.5-HD extension adds image tiling and global context; we cover its
+variable-resolution path separately from the fixed 336-pixel checkpoint
+below.[^original][^improved][^card]
 
 <FocusCanvas size="diagram" label="Original LLaVA projects visual features beside language instructions in one causal language sequence.">
 <SourceFigure id="figure-1" src="/figures/model-studies/llava/original-architecture.webp" alt="Original LLaVA projects visual features beside language instructions in one causal language sequence.">
@@ -83,50 +84,50 @@ path is not the fixed 336 pixel checkpoint described below.[^original][^improved
 </SourceFigure>
 </FocusCanvas>
 
-Figure 1 shows the original **linear** projection, marked W. Visual features
-and language instructions become neighboring input positions for the language
-model. The selected 1.5 checkpoint below retains that basic interface but
-uses a two layer MLP and a larger patch grid; the original drawing does not
-show those later dimensions.[^original][^improved]
+[Figure 1](#figure-1) shows the original **linear** projection, marked W.
+Visual features and language instructions sit side by side as neighboring input
+positions for the language model. LLaVA-1.5 keeps this exact interface while
+upgrading W to a two-layer MLP and scaling the vision grid to 336 pixels.[^original][^improved]
 
 ## Pixels become decoder positions
 
-The selected configuration requests aspect ratio padding. The helper pads a
+The selected configuration requests aspect-ratio padding: the helper pads a
 rectangular image to a square using the processor's mean color, then applies
 the CLIP image processor. CLIP computes a class position and 24 × 24 patch
 positions; the wrapper selects the **penultimate hidden layer** and drops the
 class feature.[^config][^code]
 
-The selected 1.5 interface differs from [BLIP-2](/architectures/models/blip-2/):
-it does not compress 576 visual features into 32 learned queries. It keeps
-one projected vector per selected patch. This gives the decoder more visual
-positions but increases its prefill and retained history costs.
+Unlike [BLIP-2](/architectures/models/blip-2/), LLaVA-1.5 does not compress
+visual features into 32 learned queries. Instead, it hands the decoder one
+projected vector per image patch. Keeping every patch preserves spatial detail
+for fine-grained questions, at the direct cost of longer prefill sequences and
+larger KV caches.
 
-For one image, the patch count is
-<MathExpression tex="(336/14)^2=576" />. If the tokenized conversation has
-<MathExpression tex="m" /> positions including one image placeholder, the
-assembled sequence has **m + 575 positions** before padding or truncation.
-The placeholder is replaced, not kept in addition to the 576 visual vectors.
-The class feature is excluded and there are no learned row separator positions
-in this fixed resolution path.[^config][^code]
+For a single 336 × 336 image, the 14-pixel patch grid produces
+<MathExpression tex="(336/14)^2=576" /> patch vectors. Because the single image
+placeholder token is swapped out for those 576 vectors, a tokenized
+conversation of length <MathExpression tex="m" /> expands to
+**<MathExpression tex="m + 575" /> positions** before padding or truncation,
+with no class token or row separators in this fixed-resolution path.[^config][^code]
 
-The projector applies the same MLP independently to each patch vector. For a
-row oriented feature matrix <MathExpression tex="V\in\mathbb R^{576\times1024}" />:
+To bridge the vision width (1,024) to the language width (4,096) without adding
+any spatial mixing, the projector applies the same two-layer MLP independently
+to each patch vector ([Equation (1)](#equation-1)). For a row-oriented feature
+matrix <MathExpression tex="V\in\mathbb R^{576\times1024}" />:
 
 <MathExpression display number="1" tex="H_v=\operatorname{GELU}(VW_1+b_1)W_2+b_2" />
 
 Here <MathExpression tex="W_1\in\mathbb R^{1024\times4096}" /> and
-<MathExpression tex="W_2\in\mathbb R^{4096\times4096}" />.
-The result is <MathExpression tex="H_v\in\mathbb R^{576\times4096}" />.
-This is a shape restatement of the inspected builder, not a new spatial
-attention module. Including its biases, the connector has **20,979,712**
-parameters by direct multiplication and addition.[^code]
+<MathExpression tex="W_2\in\mathbb R^{4096\times4096}" />, yielding
+<MathExpression tex="H_v\in\mathbb R^{576\times4096}" />. Including biases,
+this lightweight connector adds **20,979,712** parameters.[^code]
 
-The selected language config has 32 layers, 32 query and KV heads, RMSNorm,
-SiLU gated FFNs and rotary positions. Visual and text positions proceed through
-the same causal decoder. The CLIP encoder has already contextualized image
-patches with vision attention, so a causal language mask does not mean each
-visual vector contains only earlier image patches.[^config][^code]
+The Vicuna language backbone has 32 layers, 32 query and KV heads, RMSNorm,
+SiLU-gated FFNs, and rotary positions. Visual and text positions pass through
+the same causal decoder. Because CLIP's vision encoder has already applied
+bidirectional self-attention across all image patches, the decoder's causal
+mask does not prevent earlier visual vectors from carrying global image
+context.[^config][^code]
 
 ## The separate high resolution extension
 
@@ -148,11 +149,11 @@ the vision encoder's position embeddings to an unfamiliar image size.[^improved]
 </SourceFigure>
 </FocusCanvas>
 
-The upper path in [Figure 2](#figure-2) preserves local detail; the lower path
-preserves whole-image context. The repeated photograph is one input shown at
-different scales, not five unrelated training examples. This overview does
-not show the row separator cost; [Figure 3](#figure-3) makes that accounting
-explicit for a worked input.[^improved]
+The upper path in [Figure 2](#figure-2) preserves local detail, while the lower
+path supplies whole-image context; all five crops come from the same input
+image shown at two scales. Because this overview omits the row-separator
+overhead, [Figure 3](#figure-3) makes the token accounting explicit on a worked
+input.[^improved]
 
 <FocusCanvas size="diagram" label="A separate LLaVA-1.5-HD worked example: four local views form a spatial feature grid, with row separators and one global view.">
 <SourceFigure id="figure-3" src="/figures/model-studies/llava/hd-interface.svg" alt="Four 224 pixel local views form a 32 by 32 feature grid with 32 row separators; a global 224 pixel view adds 256 features." minWidth={680}>
@@ -166,87 +167,88 @@ explicit for a worked input.[^improved]
 </SourceFigure>
 </FocusCanvas>
 
-For Figure 3, assume a 448 × 448 input, four 224 pixel local views and no
-padding to remove. Each view produces 16 × 16 patch features. Reassembly
-creates a 32 × 32 grid: **1,024 local features + 32 row separators + 256
-global features = 1,312 visual positions**, before text or any wrapper
-boundaries. This is an illustrative calculation from Appendix A.1, not a
-processor trace or the selected 576 position checkpoint.[^improved]
+For [Figure 3](#figure-3), assume a 448 × 448 input split into four 224-pixel
+local views with no padding to remove. Each view produces 16 × 16 patch
+features, reassembling into a 32 × 32 grid: **1,024 local features + 32 row
+separators + 256 global features = 1,312 visual positions** before text or chat
+tokens. This Appendix A.1 worked example shows how quickly tiled resolution
+expands the decoder's sequence budget compared with the 576-position fixed
+checkpoint.[^improved]
 
 The extension chooses among predefined tile grids with up to six local views,
-balancing preserved detail against wasted padded pixels. It starts with an
-aligned 224 pixel connector and adds high resolution instruction tuning rather
-than repeating a separate high resolution alignment stage. In the report's
-7B high resolution ablation, adding the global view changes GQA 62.9 → 63.8
-and MM-Vet 31.9 → 35.1. Those comparisons support global context in that
-experiment, not a guarantee that more crops help every image.[^improved]
+balancing preserved detail against wasted padded pixels. It starts from an
+aligned 224-pixel connector and runs high-resolution instruction tuning
+directly without repeating alignment. In the report's 7B high-resolution
+ablation, adding the global view raises GQA from 62.9 to 63.8 and MM-Vet from
+31.9 to 35.1, showing how global context helps local crops stay coherent.[^improved]
 
 ## Training the connector and assistant
 
-The two stages preserve the frozen vision encoder. Alignment updates only the
-connector using caption style targets; instruction tuning then updates the
-connector and language backbone. The original report's phrase end to end
-finetuning therefore does not mean every component is unfrozen.[^original]
+Both training stages keep the CLIP vision encoder frozen. Stage one alignment
+updates only the MLP connector on caption-style targets; stage two instruction
+tuning then updates both the connector and the language backbone. When the
+original report refers to "end-to-end finetuning", the vision backbone still
+remains frozen.[^original]
 
-For 1.5, Appendix A gives one epoch in each stage, AdamW, cosine decay,
-warmup ratio **0.03** and no weight decay. Alignment uses batch **256** and
-learning rate **0.001**; instruction tuning uses batch **128** and learning
-rate **0.00002**, with DeepSpeed stages 2 and 3 respectively. These are 1.5
-settings, not the original paper's three epoch instruction run.[^improved]
+For LLaVA-1.5, Appendix A specifies one epoch per stage (compared with three
+instruction epochs in the original paper), AdamW, cosine decay, warmup ratio
+**0.03**, and no weight decay. Alignment uses batch **256** and learning rate
+**0.001** under DeepSpeed Stage 2; instruction tuning uses batch **128** and
+learning rate **0.00002** under DeepSpeed Stage 3.[^improved]
 
-The supervised objective predicts assistant response tokens. Input image
-embeddings receive ignored labels in the inspected assembly code; user and
-system text provide context rather than visual prediction targets. The MLP
-does not reconstruct pixels. No additional multimodal RL or preference
-training is specified for this baseline.[^original][^improved][^code]
+The supervised objective predicts assistant response tokens only. In the
+inspected assembly code, image positions and user/system prompts carry ignored
+loss labels so they act purely as conditioning context, and the MLP never
+reconstructs pixels. No multimodal RL or preference optimization stage is part
+of this baseline.[^original][^improved][^code]
 
-The 1.5 data mixture combines visual conversation, VQA, OCR, region tasks and
-language conversations. QA pairs for an image are grouped into conversations.
-Short answer and option letter prompts teach the assistant to vary response
-format rather than always produce a long explanation. This is a data and
-behavior interface change, not a different attention architecture.[^improved]
+The 1.5 data mixture blends visual conversation, VQA, OCR, region tasks, and
+text-only conversations, grouping QA pairs for each image into multi-turn
+dialogues. Adding short-answer and multiple-choice format prompts teaches the
+assistant to match the requested output style rather than always writing a long
+paragraph, improving benchmark compatibility without changing the model
+architecture.[^improved]
 
 ## Inference and context accounting
 
-The prompt's image marker identifies where to insert visual features.
-After the substitution, the wrapper reconstructs positions and attention
-masks, pads batches and may truncate to its configured token limit. Prefill
-processes the whole visual and text sequence; causal decoding then predicts
-answer tokens while retaining the language history. Image preprocessing and
-conversation templates are part of the input contract, not optional decoration.[^code]
+The prompt's image marker identifies where to splice in visual features.
+After substitution, the wrapper rebuilds position indices and attention masks,
+pads batches, and may truncate to the configured token limit. Prefill processes
+the combined visual and text sequence, and causal decoding generates the answer
+while retaining the KV cache. Consistent image preprocessing and conversation
+templates are therefore essential parts of the inference contract.[^code]
 
-The 1.5 paper evaluates with **greedy decoding** and benchmark specific format
-prompts. A model asked for a paragraph is not directly comparable with the
-same model asked for one word under an exact answer scorer. The selected fixed
-image path does not establish a native multiple image or video capability.
-Passing frames into a wrapper is not the same as training temporal understanding.
-For example, the report's SEED video evaluation uses one middle frame, not a
-native temporal encoder or a multi frame sequence.[^improved]
+The 1.5 paper evaluates with **greedy decoding** and benchmark-specific format
+prompts, so scores depend strongly on matching the expected prompt style
+(for example, asking for a single word under an exact-match scorer). The fixed
+336-pixel checkpoint also has no native multi-image or temporal video training;
+for instance, the report's SEED video benchmark passes a single middle frame
+rather than a multi-frame sequence.[^improved]
 
 ## What the evaluations actually show
 
-All values below are author reported, not reproduced here.
+All values below are author-reported results from the original studies.
 
 | Question | Evidence and conditions |
 | --- | --- |
-| Does the selected 7B baseline improve academic tasks? | Table 3 reports **78.5 VQAv2**, **62.0 GQA**, and **58.2 TextVQA**. The table marks VQAv2 and GQA training images or annotations as observed, so these are not clean zero shot task transfer scores.[^improved] |
-| Does the stronger connector help before later changes? | In the sequential 7B, 224 pixel ablation, adding the MLP after format prompting changes MME **1323.8 → 1355.2** and MM-Vet **26.3 → 27.8**. Later data and resolution changes have separate rows; final gains cannot all be assigned to the MLP.[^improved] |
-| How should the original ScienceQA result be read? | The task finetuned original model reports **90.92%**. **92.53%** uses LLaVA plus a GPT-4 judging ensemble and is not a standalone LLaVA checkpoint score.[^original] |
+| Does the selected 7B baseline improve academic tasks? | Table 3 reports **78.5 VQAv2**, **62.0 GQA**, and **58.2 TextVQA**. Because VQAv2 and GQA training images or annotations appear in the instruction mixture, these are in-domain supervised scores rather than zero-shot transfer.[^improved] |
+| Does the stronger connector help before later changes? | In the sequential 7B, 224-pixel ablation, swapping in the MLP after format prompting raises MME **1323.8 → 1355.2** and MM-Vet **26.3 → 27.8**. Later data and resolution upgrades sit in separate rows, so total gains reflect the whole recipe rather than the MLP alone.[^improved] |
+| How should the original ScienceQA result be read? | The task-finetuned original model reports **90.92%**. The higher **92.53%** figure combines LLaVA with a GPT-4 judging ensemble rather than a standalone LLaVA checkpoint.[^original] |
 
-**TextVQA's published protocol includes OCR text cues.** The report explicitly
-uses text recognized by an OCR engine. The pinned evaluation workflow reads
-a question file containing those cues and passes its text into the prompt;
-the scorer removes OCR cue formatting when recovering the question. The
-58.2 score should not be presented as a strictly image only OCR measurement.
-The provided shell example selects a 13B checkpoint, so inspecting it is
-protocol evidence, not a fresh reproduction of the table's 7B result.[^improved][^evaluation]
+**TextVQA's published protocol includes external OCR text cues.** The report
+explicitly supplies text recognized by an OCR engine: the pinned evaluation
+workflow reads a question file containing those cues and passes them into the
+prompt, while the scorer strips OCR formatting when recovering the question.
+The 58.2 score therefore reflects OCR-assisted VQA rather than strictly
+pixel-only text reading (note that the repository's example shell script points
+to the 13B checkpoint, documenting the prompt protocol rather than reproducing
+the 7B table row).[^improved][^evaluation]
 
-The original visual conversation evaluation also uses a GPT-4 judge with
-textual descriptions. Its relative response score is not classification
-accuracy, and qualitative examples do not establish broad superiority.
-Version 1.5's staged ablations provide a better way to ask which change helps,
-while still leaving interactions between data, connector, resolution and
-language backbone.[^original][^improved]
+The original visual conversation benchmark also relies on a GPT-4 judge reading
+textual descriptions, so its relative score measures preference rather than
+exact classification accuracy. LLaVA-1.5's staged ablations give a much clearer
+picture of which changes help, even though data, connector, resolution, and
+language backbone still interact.[^original][^improved]
 
 <FocusCanvas size="diagram" label="LLaVA-1.5 benchmark-relative performance for different fractions of its instruction mixture.">
 <SourceFigure id="figure-4" src="/figures/model-studies/llava/data-efficiency.webp" alt="LLaVA-1.5 benchmark-relative performance for different fractions of its instruction mixture." minWidth={460}>
@@ -260,12 +262,12 @@ language backbone.[^original][^improved]
 </SourceFigure>
 </FocusCanvas>
 
-Figure 4 compares random subsamples of the 1.5 instruction mixture, not
-fractions of all CLIP and language-model pretraining. Each spoke is normalized
-to its benchmark's best tested variant; 1.0 is **not 100% task accuracy**.
-Section 5.1 reports that the 50% mixture retains more than 98% of the full
-mixture's performance. This supports studying data efficiency, not assuming
-that an arbitrary half of a new dataset is equally useful.[^improved]
+[Figure 4](#figure-4) compares random subsamples of the 1.5 instruction mixture
+(not CLIP or Llama pretraining). Each spoke is normalized to the best tested
+variant on that benchmark, so 1.0 represents relative parity rather than 100%
+accuracy. Section 5.1 reports that 50% of the mixture retains over 98% of full
+performance, illustrating strong data efficiency in this mixture while leaving
+open how a different dataset would scale.[^improved]
 
 ## Limitations and lessons
 

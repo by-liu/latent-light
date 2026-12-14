@@ -1,0 +1,95 @@
+---
+title: Nemotron 3 Super & 3.5
+description: NVIDIA's hybrid Mamba-2, GQA, and LatentMoE architecture from Nemotron 3 Super (120B/12B) to Nemotron 3.5 Super VL and Lightning (30B/3B).
+lastUpdated: 2026-12-13
+---
+
+import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
+
+<ModelResources reportHref="https://arxiv.org/abs/2604.12374" modelHref="https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16" modelName="nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16" />
+
+NVIDIA's Nemotron 3 Super (April 2026) and its Nemotron 3.5 successors (August to October 2026) attack the two main bottlenecks of long-context agentic models at once: KV-cache memory growth and Mixture-of-Experts routing bandwidth.[^report][^super-vl] By replacing most self-attention layers with Mamba-2 state-space blocks, routing experts inside a compressed latent space (LatentMoE), and pretraining natively in 4-bit NVFP4 with Multi-Token Prediction heads, the family pushes 1M-token agentic and multimodal workloads onto dramatically smaller serving footprints.[^report][^super-vl][^lightning]
+
+## Highlights
+
+- **Mamba-2 does the bulk of sequence mixing.** Nemotron 3 Super's 88-layer stack uses 40 Mamba-2 layers, 40 LatentMoE layers, and only 8 Grouped-Query Attention layers, keeping KV-cache growth tiny across a 1M-token window.[^report]
+- **LatentMoE decouples expert count from routing cost.** Tokens project from hidden width 4,096 down to a 1,024-wide latent bottleneck before dispatching across 512 routed experts (top-22 active), yielding 120B total and 12B active parameters.[^report]
+- **From text backbone to 3.5 multimodal and fast-agent tiers.** Nemotron 3.5 extends the lineage with **Lightning** (30B total / 3B active, August 11, 2026) for high-volume tool execution and **Super VL** (120B / 12B active with a C-RADIO vision encoder, October 15, 2026) under the OpenMDW-1.1 license.[^lightning][^super-vl]
+
+For practitioners, this family shows how state-space recurrence, low-rank MoE bottlenecks, native FP4 training, and built-in speculative decoding compound when designed together for NVIDIA Blackwell hardware.
+
+Study scope: the **Nemotron 3 Super** technical report (`arXiv:2604.12374`, April 14, 2026) and the **Nemotron 3.5** open-weights releases (**Lightning** 30B-A3B and **Super VL** 120B-A12B, August to October 2026). Public technical report metadata, Hugging Face model cards, and architectural specifications inspected; no weights downloaded or inference executed. Evidence checked December 13, 2026.
+
+## Model in numbers
+
+| Dimension | Value and scope |
+| --- | --- |
+| Nemotron 3 Super | 120B total / 12B active parameters; 88 layers (40 Mamba-2, 40 LatentMoE, 8 GQA); released April 14, 2026.[^report] |
+| Hidden and attention geometry | Model dimension 4,096; 8 GQA layers with 32 query heads, 2 KV heads, and head dimension 128.[^report] |
+| LatentMoE routing | 512 routed experts per MoE layer with top-22 active per token; latent projection 4,096 to 1,024 and back to 4,096.[^report] |
+| Pretraining and precision | 25T pretraining tokens for Nemotron 3 Super, natively pretrained in NVFP4 on Blackwell; BF16 and NVFP4 weights released.[^report][^super-vl] |
+| Context and MTP | 1,048,576-token (1M) context window; shared-weight Multi-Token Prediction (MTP) layers for native speculative decoding.[^report][^super-vl] |
+| Nemotron 3.5 Super VL | 120B total / 12B active; adds a C-RADIO vision encoder and connector for images, documents, and video; released October 15, 2026.[^super-vl] |
+| Nemotron 3.5 Lightning | 30B total / 3B active; text-only MoE tuned for high-volume agent loops and SoloSpec speculative adapters; released August 11, 2026.[^lightning] |
+| License | OpenMDW License Agreement v1.1 (Linux Foundation permissive open-weights license for Nemotron 3.5 releases).[^super-vl][^lightning] |
+
+## Hybrid stack and LatentMoE mechanics
+
+Pure Transformer decoders pay twice at long context: attention FLOPs grow quadratically during prefill, and KV caches grow linearly across every layer during decode. Nemotron 3 Super sidesteps both costs by interleaving three specialized layer types across 88 layers: 40 **Mamba-2** state-space layers for linear-time sequence compression, 40 **LatentMoE** layers for sparse capacity, and just 8 **GQA** self-attention layers acting as high-precision retrieval anchors.[^report]
+
+The second architectural shift happens inside the 40 MoE blocks. In a standard MoE layer, every token is dispatched at full model width <MathExpression tex="d" /> to its selected experts, creating a heavy all-to-all communication tax as expert counts rise into the hundreds. **LatentMoE** computes routing scores from the full 4,096-wide hidden state, projects tokens down into a 1,024-wide latent space (<MathExpression tex="d \to \ell" />), runs all 22 active experts (out of 512) inside that narrower bottleneck, and projects the combined result back up to 4,096.[^report]
+
+[Figure 1](#figure-1) illustrates how Mamba-2, sparse GQA anchors, and the 4,096-to-1,024 LatentMoE bottleneck fit together across the 120B/12B backbone.[^report]
+
+<FocusCanvas size="wide" label="Nemotron 3 Super 88-layer hybrid backbone and LatentMoE compressed expert routing">
+<ModelFlow id="figure-1" title="Nemotron 3 Super: 88-layer Mamba-2 + GQA + LatentMoE architecture" lanesJson='[{"label":"88-layer hybrid sequence stack","note":"Replacing 80 of 88 layers with stateless MoE and fixed-state Mamba-2 blocks leaves only 8 GQA layers that accumulate KV cache.","steps":[{"label":"40 Mamba-2 layers","detail":"Linear-time state-space mixing with fixed-size recurrent state independent of prompt length"},{"label":"40 LatentMoE layers","detail":"Sparse feed-forward capacity (512 experts, top-22 active) interleaved across the stack","accent":true},{"label":"8 GQA anchor layers","detail":"Global attention (32 Q / 2 KV heads, dim 128) for exact long-range retrieval up to 1M tokens"}]},{"label":"Inside a LatentMoE layer","note":"Compressing tokens by 4x before expert dispatch cuts communication bandwidth and enables 512 fine-grained experts.","steps":[{"label":"Router on d = 4,096","detail":"Computes gating weights over 512 experts from the full hidden state"},{"label":"Down-project to l = 1,024","detail":"Compresses token representations into the latent bottleneck before dispatch","accent":true},{"label":"Top-22 experts + up-project","detail":"Runs 22 active experts in 1,024-dim space and projects outputs back to d = 4,096"}]}]' footer="Layer counts (40 Mamba-2, 40 LatentMoE, 8 GQA), d = 4,096, l = 1,024, and top-22/512 routing follow arXiv:2604.12374.">
+
+**Figure 1.** The 88-layer hybrid Mamba-2, GQA, and LatentMoE backbone of Nemotron 3 Super (120B-A12B). Original synthesis from the technical report.[^report]
+
+</ModelFlow>
+</FocusCanvas>
+
+Because only 8 layers use attention and each attention layer has just 2 KV heads of width 128, the linear KV-cache footprint shrinks dramatically. For sequence length <MathExpression tex="n" />, batch one, and BF16 keys and values (excluding the fixed-size Mamba-2 recurrent states that do not grow with <MathExpression tex="n" />), [Equation (1)](#equation-1) gives the attention KV-cache payload:[^report]
+
+<MathExpression display number="1" tex="M_{\mathrm{KV}}(n)=2\times8\times n\times2\times128\times2=8{,}192n\quad\text{bytes}" />
+
+At 1,048,576 tokens (1M context), the entire BF16 attention KV cache for a 120B-parameter model is exactly **8 GiB**, roughly an order of magnitude smaller than comparable pure-attention MoE models.
+
+## Native NVFP4 pretraining and MTP speculative decoding
+
+Rather than training in BF16 and absorbing post-training quantization loss afterward, Nemotron 3 Super was pretrained natively in **NVFP4** (NVIDIA's 4-bit floating-point format) across 25 trillion tokens on Blackwell hardware.[^report] Released NVFP4 checkpoints match BF16 accuracy closely while substantially raising decode throughput on GB200 and DGX Spark systems.[^report][^super-vl]
+
+To accelerate autoregressive generation even further, the architecture appends shared-weight **Multi-Token Prediction (MTP)** layers directly to the model.[^report] During inference, these MTP heads act as a built-in speculative drafter, proposing multiple future tokens per forward pass without deploying a separate draft model.[^report][^super-vl]
+
+## From Nemotron 3 Super to Nemotron 3.5 Super VL and Lightning
+
+Between August and October 2026, NVIDIA expanded the Nemotron 3 Super foundation into the **Nemotron 3.5** open-weights family under the Linux Foundation's **OpenMDW-1.1** license.[^super-vl][^lightning] The lineup splits agentic workloads across two primary tiers plus compact specialist models (Parse, Transcribe, and Rerank):[^family]
+
+- **Nemotron 3.5 Lightning (30B / 3B active, August 11, 2026):** A fast text-only MoE built as a high-volume execution layer for always-on agents, coding loops, and multi-step tool calls, shipping in BF16, NVFP4, and with **SoloSpec** draft adapters for speculative decoding.[^lightning]
+- **Nemotron 3.5 Super VL (120B / 12B active, October 15, 2026):** Couples the 120B/12B hybrid Mamba-2 + Transformer MoE backbone with a **C-RADIO** vision encoder and multimodal connector, adding document, chart, image, and video reasoning alongside configurable reasoning-budget controls in the chat template.[^super-vl]
+
+[Figure 2](#figure-2) maps how the April 2026 Nemotron 3 Super backbone branches into the Nemotron 3.5 multimodal and lightweight execution tiers.[^report][^super-vl][^lightning]
+
+<FocusCanvas size="wide" label="Evolution from Nemotron 3 Super to Nemotron 3.5 Super VL and Nemotron 3.5 Lightning">
+<ModelFlow id="figure-2" title="Nemotron 3 Super to 3.5: multimodal VL and fast-agent branching" lanesJson='[{"label":"Flagship reasoning and vision path (120B / 12B active)","note":"Adds a C-RADIO vision encoder to the 1M-context hybrid backbone for document, GUI, and video agents.","steps":[{"label":"Nemotron 3 Super (Apr 2026)","detail":"Text-only 120B/12B hybrid Mamba-2 + GQA + LatentMoE, 25T tokens, native NVFP4, MTP"},{"label":"C-RADIO vision encoder","detail":"Encodes images, dense documents, and video frames through a multimodal connector into the hybrid stack","accent":true},{"label":"Nemotron 3.5 Super VL (Oct 2026)","detail":"120B/12B multimodal agent model with configurable reasoning levels under OpenMDW-1.1"}]},{"label":"High-throughput execution tier (30B / 3B active)","note":"Targets latency-sensitive tool loops, routing, and edge or workstation deployment.","steps":[{"label":"Nemotron 3.5 Lightning (Aug 2026)","detail":"30B total / 3B active MoE in BF16 and NVFP4 (including DGX Spark variants)"},{"label":"SoloSpec draft adapters","detail":"Pairs Lightning with lightweight speculative adapters for high-volume multi-agent loops","accent":true}]}]' footer="Release timeline spans April 14, 2026 (Nemotron 3 Super), August 11, 2026 (3.5 Lightning), and October 15, 2026 (3.5 Super VL).">
+
+**Figure 2.** How Nemotron 3 Super's hybrid NVFP4 backbone extends into Nemotron 3.5 Super VL and Nemotron 3.5 Lightning. Original synthesis from the report and Hugging Face model cards.[^report][^super-vl][^lightning]
+
+</ModelFlow>
+</FocusCanvas>
+
+## Evidence, limits, and transferable lessons
+
+Public documentation for Nemotron 3 Super and 3.5 emphasizes agentic reasoning, long-context retrieval, coding, document understanding, and throughput-per-dollar on Blackwell NVFP4 hardware, alongside open NeMo training recipes and base checkpoints (`Base-BF16`) for downstream fine-tuning.[^report][^super-vl][^lightning] However, several details remain either partially disclosed or hardware-specific:
+
+- **Exact 3.5 delta recipes.** While Nemotron 3 Super's 88-layer breakdown and 25T-token NVFP4 pretraining are documented in `arXiv:2604.12374`, full post-training token counts, multimodal mixing ratios for C-RADIO alignment, and complete layer-by-layer configs for Lightning 30B-A3B are spread across model cards rather than a single unified 3.5 paper.[^report][^super-vl][^lightning]
+- **Hardware affinity.** Native NVFP4 speedups depend on FP4 tensor-core support (such as NVIDIA Blackwell GPUs and DGX Spark); deployments on older Hopper or Ampere hardware fall back to BF16 or software dequantization, narrowing the throughput advantage.[^super-vl]
+- **Hybrid state trade-offs.** Keeping only 8 GQA layers dramatically shrinks KV memory, as shown in [Equation (1)](#equation-1), but exact-copy long-context tasks rely heavily on those 8 anchor layers and require serving engines that cleanly support hybrid Mamba-2 state caching alongside paged KV attention.
+
+The transferable lesson is architectural compounding. Mamba-2 alone shrinks KV memory; LatentMoE alone shrinks expert dispatch bandwidth; NVFP4 alone cuts weight memory; MTP alone cuts decode steps. Nemotron 3 Super and 3.5 demonstrate how much further efficiency goes when all four choices are engineered into one coherent stack.
+
+[^report]: NVIDIA. [Nemotron 3 Super: Open, Efficient Mixture-of-Experts Hybrid Mamba-Transformer Model for Agentic Reasoning](https://arxiv.org/abs/2604.12374), April 14, 2026. Documents the 120B/12B architecture, 88 layers (40 Mamba-2, 40 LatentMoE, 8 GQA), 32Q/2KV heads (dim 128), 512 experts (top-22), latent dim 1,024, 25T-token native NVFP4 pretraining, MTP layers, and 1M context.
+[^super-vl]: NVIDIA. [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16 model card on Hugging Face](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16), released October 15, 2026. Covers C-RADIO vision encoder integration, 1M context, configurable reasoning levels, BF16 and NVFP4 checkpoints, and OpenMDW-1.1 licensing.
+[^lightning]: NVIDIA. [NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 model card on Hugging Face](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16), released August 11, 2026. Covers the 30B/3B active MoE architecture, NVFP4 and SoloSpec variants, and OpenMDW-1.1 licensing.
+[^family]: NVIDIA Hugging Face organization releases for the Nemotron 3.5 ecosystem, including `NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4`, `NVIDIA-Nemotron-3.5-Lightning-30B-A3B-SoloSpec`, and companion Parse, Transcribe, and Rerank models.

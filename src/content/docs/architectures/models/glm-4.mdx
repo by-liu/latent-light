@@ -1,7 +1,7 @@
 ---
 title: "GLM-4"
 description: "The original GLM-4-9B-Chat architecture, grouped-query cache, long-context training and tool-system boundaries."
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -18,25 +18,27 @@ Study scope: July 2024 report revision, original 9B-Chat configuration, tokenize
 
 ## Highlights
 
-- **Much smaller persistent attention state.** Thirty-two query heads share two KV groups; attention capacity and cached history are different dimensions.[^config][^code]
-- **A broader training recipe than chat fine-tuning.** The report adds large multilingual pretraining, supervised alignment, preference-based alignment and long-context adaptation.[^report]
-- **Tool capability is a system capability.** The model emits a request; a runtime executes it and returns an observation. The report's All Tools system is not bundled inside a 9B weight file.[^report]
-- **The release can correct an architectural assumption.** The selected code uses causal attention and one-dimensional partial RoPE, despite the report's broader discussion of two-dimensional positions.[^report][^code]
+- **Much smaller persistent attention state.** Thirty-two query heads share two KV groups, separating attention expressivity from cached history size.[^config][^code]
+- **A broader training recipe than chat fine-tuning.** The report pairs 10T-token multilingual pretraining with supervised alignment, preference optimization and long-context adaptation.[^report]
+- **Tool capability is a system capability.** The model emits a structured request while an external runtime executes it and returns an observation; the report's All Tools stack lives outside the 9B weights.[^report]
+- **Inspecting the release settles the attention contract.** The released 9B code uses standard causal attention and one-dimensional partial RoPE, even though the family report also discusses two-dimensional positions.[^report][^code]
 
 ## Model in numbers
 
+At 9B parameters, GLM-4-9B-Chat pairs a conventional 40-layer decoder with aggressive 16:1 grouped-query attention so long-context KV caches stay manageable on a single GPU.
+
 | Dimension | Value and scope |
 | --- | --- |
-| Parameters | Approximately 9B; artifact metadata counts 9.400B stored parameters. This is the selected 9B-Chat release, not the API model's undisclosed size.[^config][^card] |
+| Parameters | Approximately 9B (artifact metadata counts 9.400B stored parameters for this 9B-Chat release; the closed API model's size is undisclosed).[^config][^card] |
 | Decoder | 40 layers; residual width 4,096; FFN inner width 13,696; SwiGLU and RMSNorm.[^config][^code] |
-| Attention | 32 query heads, two KV groups, width 128 per head; query/key/value projections include biases.[^config][^code] |
-| Base data | Report explicitly states approximately 10T multilingual pretraining tokens for GLM-4-9B. The broader GLM-4 corpus is mostly Chinese/English plus 24 other languages; a complete mixture ledger is not public.[^report] |
-| Context | Selected chat config: 131,072 positions. The report describes 8K base training and later context extension; the 1M variant is a different release.[^report][^config] |
-| Compute | Accelerator count, complete useful GPU hours, training FLOPs and project cost undisclosed for this selected artifact in the inspected sources.[^report][^card] |
+| Attention | 32 query heads, two KV groups, width 128 per head; query, key and value projections include biases.[^config][^code] |
+| Base data | Approximately 10T multilingual pretraining tokens for GLM-4-9B; the broader GLM-4 corpus is mostly Chinese and English plus 24 other languages (full mixture undisclosed).[^report] |
+| Context | Selected chat config: 131,072 positions, extended from 8K base training; the 1M-context variant is a separate release.[^report][^config] |
+| Compute | Accelerator count, useful GPU hours, training FLOPs and project cost are undisclosed in the inspected sources.[^report][^card] |
 
 ## Trace the actual network
 
-The input is a tokenized chat sequence, including any serialized tool definitions and observations. Embeddings enter repeated causal attention and gated FFN blocks. Normalization precedes each sublayer, and a residual connection retains the incoming stream. The final projection produces next-token logits, not a browser operation or database query.[^code]
+The input is a tokenized chat sequence, including any serialized tool definitions and observations. Embeddings pass through 40 repeated causal attention and gated FFN blocks, with RMSNorm before each sublayer and residual connections carrying the stream forward. As traced in [Figure 1](#figure-1), the final projection produces next-token logits for either plain text or a serialized tool request.[^code]
 
 <FocusCanvas label="GLM-4-9B separates query capacity and stored history" size="diagram">
 <ModelFlow id="figure-1" title="GLM-4-9B separates query capacity and stored history" lanesJson='[{"label":"Decoder path","steps":[{"label":"Chat tokens","detail":"Text, tool definitions and observations"},{"label":"Causal GQA","detail":"32 query heads share 2 KV groups","accent":true},{"label":"SwiGLU FFN","detail":"RMSNorm and residual stream"},{"label":"Next-token logits","detail":"Text or serialized tool request"}],"note":"Forty decoder layers. A tool runtime is outside these neural operations."},{"label":"Persistent state","steps":[{"label":"Previous keys / values","detail":"2 groups per layer, not 32"},{"label":"New token projections","detail":"Append current K and V"},{"label":"Attention backend","detail":"Reuse or expand shared groups"}],"note":"Persistent KV savings do not guarantee the same reduction in compute or temporary buffers."}]'>
@@ -44,29 +46,29 @@ The input is a tokenized chat sequence, including any serialized tool definition
 </ModelFlow>
 </FocusCanvas>
 
-**Grouped-query attention is the main serving lesson.** For each layer, the model computes 32 query heads but only two key and two value heads. Each KV head serves 16 query heads. Cached K/V are stored before the selected implementation expands them for attention; a backend can still incur temporary expansion or other overhead.[^code]
+**Grouped-query attention is the main serving lesson.** For each layer, the model computes 32 query heads but only two key and two value heads, so each KV head serves 16 query heads. Cached K/V tensors are stored in that compact two-group form before the implementation expands them for attention, though a backend can still pay temporary buffer overhead during expansion.[^code]
 
-Holding head width, layer count, sequence length and precision fixed, the persistent KV payload is 16 times smaller than a corresponding 32-KV-head design. This is not a claim of 16 times faster end-to-end inference.[^config][^code]
+Because memory bandwidth often bottlenecks long-context decoding, shrinking the persistent KV cache pays off directly. Holding head width, layer count, sequence length and precision fixed, two KV heads reduce persistent cache size by 16x compared with 32 KV heads, though end-to-end throughput also depends on compute and temporary buffers. [Equation (1)](#equation-1) calculates the persistent KV cache payload for one sequence:[^config][^code]
 
 <MathExpression display number="1" tex="M_{\mathrm{KV}}=2Lnh_{\mathrm{KV}}d_hb" />
 
-This is a derived payload model: K and V, layers <MathExpression tex="L" />, cached tokens <MathExpression tex="n" />, KV heads <MathExpression tex="h_{\mathrm{KV}}" />, head width <MathExpression tex="d_h" />, and bytes per element <MathExpression tex="b" />. For BF16/FP16 storage in this checkpoint, it gives **40KiB per cached token per sequence**, or **5GiB at 131,072 tokens**. Weights, activations, allocator overhead, batching and temporary buffers are excluded.[^config][^code]
+Here the factor of 2 covers keys and values, <MathExpression tex="L" /> is layer count, <MathExpression tex="n" /> is cached tokens, <MathExpression tex="h_{\mathrm{KV}}" /> is KV heads, <MathExpression tex="d_h" /> is head width, and <MathExpression tex="b" /> is bytes per element. In BF16/FP16, this checkpoint needs **40KiB per cached token per sequence**, or **5GiB at 131,072 tokens**, excluding weights, activations, batching and allocator overhead.[^config][^code]
 
 ### Position and attention-mask boundaries
 
-The family report describes a two-dimensional RoPE design. The inspected original 9B implementation instead takes a one-dimensional position sequence, applies rotary positions to half the head dimension, and uses a larger rotary scale for long context. This page follows that released artifact when explaining its inference contract.[^report][^config][^code]
+While the family report describes a two-dimensional RoPE design, the inspected original 9B implementation takes a one-dimensional position sequence, applies rotary embeddings to half of each head dimension, and scales the rotary base for long context. This page follows that released implementation.[^report][^config][^code]
 
-For a full prefill without a supplied mask, the targeted code constructs a triangular causal mask or asks the attention backend to apply causal attention. During cached decoding, previously stored keys/values supply history. None of this is the original GLM's bidirectional visible-context blank-infilling mask merely because the family name is the same.[^code]
+During prefill without a custom mask, the code applies a standard triangular causal mask; during cached decoding, previously stored keys and values supply history. Despite sharing the GLM name, this checkpoint runs ordinary causal decoding rather than original GLM's bidirectional blank-infilling mask.[^code]
 
-The approximately 150K tokenizer vocabulary and 151,552 padded model vocabulary are different scopes, not necessarily inconsistent counts. The released embedding/output tensors use the padded value.[^report][^config]
+The tokenizer exposes roughly 150K entries while the released embedding and output matrices pad that vocabulary to 151,552 for hardware alignment.[^report][^config]
 
 ## The training recipe and what it discloses
 
-The report's pretraining pipeline combines multilingual web, books, code and instruction-related content, with filtering and deduplication. It explicitly states approximately 10T pretraining tokens for GLM-4-9B and says its post-training pipeline/data follow GLM-4-0520. That connects the recipes without making the open and API models identical. A complete, independently reproducible checkpoint data manifest is not supplied.[^report]
+The report's pretraining pipeline mixes multilingual web text, books, code and instruction-related data with filtering and deduplication. It states approximately 10T pretraining tokens for GLM-4-9B and notes that post-training follows the GLM-4-0520 pipeline, linking the recipes even though the open 9B and closed API models differ and a full data manifest is not public.[^report]
 
-Post-training uses authentic prompts and human interactions for supervised alignment. Preference/reinforcement learning addresses factuality, relevance and safety. The report does not fully identify every algorithm, reward model and hyperparameter for this artifact, so listing PPO or DPO as its exact pipeline would exceed the evidence.[^report]
+Post-training combines supervised alignment on authentic human interactions with preference and reinforcement learning for factuality, relevance and safety. Because the report does not disclose the exact RL algorithm, reward model or hyperparameters for this checkpoint, naming PPO or DPO specifically would go beyond the evidence.[^report]
 
-Long context is adapted after the 8K base stage. The report references its LongAlign work and discusses position adaptation and training on long inputs. The selected 128K config establishes an input-length contract, not equal retrieval accuracy throughout that entire window. The separately released 1M checkpoint and its needle tests are not evidence that this original 9B-Chat artifact accepts one million tokens.[^report][^card][^config]
+Long context is adapted after the 8K base stage using position scaling and long-input training (building on the team's LongAlign work). The 128K configuration sets the supported input window, though retrieval quality can still vary across positions; the separate 1M-context release and its needle tests belong to a different checkpoint.[^report][^card][^config]
 
 ## From function calling to All Tools
 
@@ -82,26 +84,26 @@ Long context is adapted after the 8K base stage. The report references its LongA
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 2](#figure-2) is a **family-level All Tools architecture**, not a network diagram of the selected open 9B model. It includes external knowledge, customized assistants, Python, a browser, CogView image generation, execution and memory. The neural model proposes actions; the surrounding services carry them out and provide feedback.[^report]
+[Figure 2](#figure-2) illustrates the **family-level All Tools architecture** rather than the standalone 9B weights. External knowledge bases, customized assistants, Python execution, a web browser, CogView image generation and persistent memory all live in the surrounding service layer: the model proposes actions, and the runtime executes them and returns feedback.[^report]
 
-This distinction matters in deployment. A function-call string does not validate arguments, authorize an action, recover from a failed service or provide persistent memory by itself. Those are application responsibilities. This is a systems interpretation of the report's separation between generation and execution, not a claim that the report evaluates every security requirement.[^report]
+In deployment, that boundary determines where engineering work belongs. Emitting a function-call string leaves argument validation, authorization, failure recovery and persistent state management to the host application.[^report]
 
 ## Read checkpoint-specific evidence
 
-| Reported result | Selected 9B-Chat result | Important boundary |
+| Reported result | Selected 9B-Chat result | Scope note |
 | --- | --- | --- |
-| MMLU | 72.4 | Table 2 chat model; not the base model's 74.7 in Table 1.[^report] |
-| MATH | 50.6 | Table 2 evaluation protocol, not current production reliability.[^report] |
-| HumanEval | 71.8 | Table 2 code benchmark; not tool-assisted software maintenance.[^report] |
-| IFEval English strict prompt | 69.0 | Table 3; the closed GLM-4-0520 result is 79.1 and belongs to another model.[^report] |
+| MMLU | 72.4 | Table 2 chat model; compare with 74.7 for the base model in Table 1.[^report] |
+| MATH | 50.6 | Table 2 benchmark evaluation.[^report] |
+| HumanEval | 71.8 | Table 2 single-file code benchmark.[^report] |
+| IFEval English strict prompt | 69.0 | Table 3; closed GLM-4-0520 scores 79.1 on the same table.[^report] |
 
-These selected metrics show that alignment and practical capability matter, but they do not isolate the contribution of GQA, data filtering or a particular preference algorithm. The report's long-context and agent demonstrations also depend on evaluation and runtime choices. Benchmarks should not be silently merged across base/chat/API variants.[^report]
+These headline scores track overall alignment quality without isolating the individual impact of GQA, data filtering or preference tuning. Long-context and agent evaluations likewise depend heavily on the harness, so base, chat and API numbers are best kept separate.[^report]
 
 ## What remains undisclosed
 
-The complete selected-checkpoint training token ledger, compute budget, preference-data composition and exact RL implementation remain unavailable in the inspected material. No independent benchmark reproduction is claimed here. Cache arithmetic is derived from the public dimensions, not measured process memory.
+The full training-token ledger, compute budget, preference-data breakdown and exact RL implementation for this checkpoint remain undisclosed, and the cache numbers above come from dimensional arithmetic rather than live profiling.
 
-The weight license is a **custom GLM-4 agreement**, with academic-use terms and commercial-registration requirements. The official code repository uses Apache 2.0. Neither scope should be inferred from the report's CC BY figure license or from the phrase “open-source model.”[^license]
+The weights use a **custom GLM-4 agreement** with academic-use terms and commercial-registration requirements, while the official code repository uses Apache 2.0 and the report figures use CC BY 4.0.[^license]
 
 ## Lessons
 

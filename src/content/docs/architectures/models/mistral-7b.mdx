@@ -1,7 +1,7 @@
 ---
 title: Mistral 7B
 description: Understand grouped KV heads, sliding attention and bounded cache memory in the original compact dense model.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -9,13 +9,13 @@ import SourceFigure from '../../../../components/architectures/SourceFigure.astr
 
 <ModelResources reportHref="https://arxiv.org/abs/2310.06825v1" modelHref="https://huggingface.co/mistralai/Mistral-7B-v0.1" modelName="mistralai/Mistral-7B-v0.1" />
 
-Mistral 7B is a dense causal language model designed to make a smaller model useful without keeping an ever growing attention history at every layer. Its main architectural lesson is the combination of grouped KV heads and sliding attention: share stored history across query heads, then restrict each layer to a recent window.[^report]
+Mistral 7B is a compact dense causal decoder built to stay fast and memory-light without keeping an ever-growing attention history at every layer. Its core architectural lesson pairs two state-reduction levers: share KV heads across query groups, then cap each layer's direct attention to a recent sliding window.[^report]
 
 ## Highlights
 
-- **Reduce state in two ways.** Eight KV heads serve 32 query heads, while a 4,096 token sliding window bounds the history read by each layer.[^report][^config]
-- **Reach beyond one window through depth.** Earlier information can propagate through stacked layers, but a theoretical path is not a guarantee of long range recall.[^report]
-- **A released efficiency baseline.** Base and instruction variants were released under Apache 2.0. The original report makes it possible to study a compact model without assuming an undisclosed complete training recipe.[^report][^card]
+- **Reduce state in two ways.** Eight KV heads serve 32 query heads, while a 4,096-token sliding window bounds the history each layer reads directly.[^report][^config]
+- **Reach beyond one window through depth.** Stacked layers can propagate earlier context farther than 4,096 tokens, though indirect propagation is weaker than direct attention over distant keys.[^report]
+- **A permissive efficiency baseline.** Base and Instruct weights ship under Apache 2.0, making the architecture easy to study even though the full training recipe remains undisclosed.[^report][^card]
 
 Representative checkpoint: **Mistral-7B-v0.1 base**. Report v1, immutable configuration, card and targeted Transformers attention/mask code checked October 10, 2026. Not v0.2 or v0.3; no checkpoint executed.[^config][^code]
 
@@ -25,14 +25,14 @@ Representative checkpoint: **Mistral-7B-v0.1 base**. Report v1, immutable config
 | --- | --- |
 | Model size | Approximately 7 billion parameters, dense; 32 layers and width 4,096.[^report] |
 | Attention | 32 query heads, eight KV heads, head width 128; sliding window 4,096.[^config] |
-| Context | Report Table 1 lists 8,192. Hosted v0.1 configuration sets max_position_embeddings to 32,768. These are distinct source claims, not interchangeable evidence of useful context.[^report][^config] |
-| Pretraining exposure | Token count, complete data mixture and corpus reconstruction are undisclosed in the inspected report.[^report] |
+| Context | Report Table 1 lists 8,192, while hosted v0.1 configuration sets `max_position_embeddings` to 32,768; keep both separate from measured useful context.[^report][^config] |
+| Pretraining exposure | Token count, complete data mixture, and corpus details are undisclosed in the inspected report.[^report] |
 | Training compute | Accelerator hours and FLOP budget are undisclosed in the inspected report.[^report] |
-| Instruction data | The report says publicly available instruction datasets were used for the Instruct demonstration; exact size and recipe are undisclosed.[^report] |
+| Instruction data | The report notes publicly available instruction datasets for the Instruct demonstration without disclosing exact datasets or size.[^report] |
 
 ## Architecture
 
-Text IDs enter a 32 layer causal decoder. Each block contains attention and a SiLU gated FFN within pre RMSNorm residual updates. The hosted artifact uses 32,000 vocabulary entries, FFN width 14,336 and rotary position. The final norm and output projection produce vocabulary logits.[^config][^code]
+Token IDs enter a 32-layer causal decoder built from pre-RMSNorm residual blocks containing attention and a SiLU-gated FFN. The hosted v0.1 artifact uses a 32,000-token vocabulary, an FFN intermediate width of 14,336, and rotary position embeddings, finishing with a final RMSNorm and vocabulary projection.[^config][^code]
 
 <FocusCanvas size="figure" label="Full causal attention reads the entire earlier prefix; sliding causal attention reads a recent band. Stacked layers can carry earlier information farther through hidden states.">
   <SourceFigure id="figure-1" minWidth={640} src="/figures/model-studies/mistral-7b/sliding-attention.png" alt="Full causal attention reads the entire earlier prefix; sliding causal attention reads a recent band. Stacked layers can carry earlier information farther through hidden states.">
@@ -47,9 +47,9 @@ Text IDs enter a 32 layer causal decoder. Each block contains attention and a Si
   </SourceFigure>
 </FocusCanvas>
 
-The middle mask in Figure 1 keeps causality but removes direct access to sufficiently old keys. The right panel shows how information may travel through successive layers. Its illustrative window is three positions, not the checkpoint’s 4,096 token setting.
+The middle panel of [Figure 1](#figure-1) preserves causality while masking out keys older than the sliding window. The right panel shows how stacked layers can relay older context through successive hidden states (using a toy window of three tokens rather than the checkpoint's 4,096-token window).
 
-The source chooses its attention mask from the sliding_window configuration. That makes the model's attention contract explicit; the exact cache eviction behavior still depends on the selected cache/backend implementation. A configuration field is not proof that every serving stack maintains a ring buffer.[^code]
+In the inspected Transformers code, the `sliding_window` config field selects the banded attention mask directly. Whether a serving stack actually frees memory by evicting older keys into a ring buffer depends on the chosen cache backend.[^code]
 
 ## Two independent memory savings
 
@@ -66,48 +66,46 @@ The source chooses its attention mask from the sliding_window configuration. Tha
   </SourceFigure>
 </FocusCanvas>
 
-Figure 2 uses a four slot toy buffer. A key at position i is stored in slot i mod W; once full, the buffer overwrites old state. Slot reuse must not reset RoPE positions. This is the paper’s cache design, not proof that every backend implements that design.
+[Figure 2](#figure-2) illustrates the rolling buffer with a four-slot toy cache: a token at position <MathExpression tex="i" /> writes into slot <MathExpression tex="i \bmod W" />, overwriting the oldest entry once full. Crucially, slot indices wrap while RoPE positions keep advancing monotonically, so reusing memory never resets positional encoding, provided the serving backend implements ring-buffer eviction.
 
-Grouped query attention shares each KV head among four query heads. For the same sequence length and precision, that stores one quarter as many KV elements as 32 independent KV heads. Query projections and attention outputs still use 32 heads; this is not eight head attention.[^config][^code]
+Grouped-query attention provides the second memory lever by sharing each KV head across four query heads. For batch <MathExpression tex="B" /> and <MathExpression tex="T" /> tokens, queries still project to shape <MathExpression tex="B \times 32 \times T \times 128" /> while keys and values project to <MathExpression tex="B \times 8 \times T \times 128" />, storing one quarter as many KV elements while keeping all 32 query heads and output projections intact. Eager PyTorch paths repeat KV heads temporarily during matrix multiplication without duplicating the persistent cache.[^config][^code]
 
-For batch B and T current tokens, projected queries have shape B × 32 × T × 128, while keys and values have shape B × 8 × T × 128. Each KV head serves four distinct query heads. The inspected eager implementation repeats KV for the attention calculation; this temporary view does not require the persistent cache to store 32 KV heads.[^code]
+The FFN stays fully dense: each block expands the 4,096-wide hidden state into two 14,336-wide branches, multiplies the SiLU-gated branch with the other, and projects back to 4,096. Attention savings shrink KV state and bandwidth, while FFN compute remains unchanged.[^config][^code]
 
-The FFN separately expands each 4,096-wide state into two 14,336-wide branches, multiplies a SiLU-gated branch with the other, then projects back. The attention savings do not remove this dense FFN computation.[^config][^code]
-
-Sliding attention prevents a layer from directly reading the whole past. A rolling cache can reuse storage once positions leave the window. For batch B, L layers, KV head count H, head width d, window W and element size b bytes, a simple KV storage estimate is:
+Because sliding attention caps how many past tokens a layer can read directly, a rolling cache stops growing once sequence length passes the window <MathExpression tex="W" />. For batch <MathExpression tex="B" />, <MathExpression tex="L" /> layers, <MathExpression tex="H" /> KV heads, head width <MathExpression tex="d" />, window <MathExpression tex="W" />, and <MathExpression tex="b" /> bytes per value, raw KV storage follows [Equation (1)](#equation-1):
 
 <MathExpression display number="1" tex="M_{\mathrm{KV}}=2BLH d\min(T,W)b" />
 
-The factor two counts keys and values. With B=1, L=32, H=8, d=128, W=4,096 and b=2 for unquantized bf16, Equation (1) gives **0.5 GiB** once the cache is full. This is a local derivation from the configuration, excluding weights, allocator overhead, activations and backend workspace. It is not measured VRAM or an end to end latency claim.[^config]
+The factor of 2 accounts for keys and values. Plugging in <MathExpression tex="B=1" />, <MathExpression tex="L=32" />, <MathExpression tex="H=8" />, <MathExpression tex="d=128" />, <MathExpression tex="W=4{,}096" />, and <MathExpression tex="b=2" /> (unquantized bf16), [Equation (1)](#equation-1) caps raw KV storage at **0.5 GiB** once the window fills, before model weights, activations, and allocator overhead.[^config]
 
-The two savings multiply for raw KV storage compared with full 32 head history at the same long length. They do not automatically multiply measured throughput: attention kernels, bandwidth, batching and the FFN also matter.
+GQA and sliding windows multiply their savings on raw KV storage relative to full 32-head attention at long sequence lengths. Real-world throughput gains still depend on attention kernels, memory bandwidth, batching, and the dense FFN.
 
 ## Depth is not unlimited recall
 
-The report notes that a layer can move information across roughly one window, so a stack of k layers offers a theoretical dependency span on the order of kW. With 32 layers and W=4,096, this is about 131,000 token positions.[^report]
+Because each layer can shift information across up to one window, a stack of <MathExpression tex="k" /> layers creates a theoretical dependency span of roughly <MathExpression tex="kW" />. With 32 layers and <MathExpression tex="W=4{,}096" />, that span reaches about 131,000 positions.[^report]
 
-That number is **not the trained context length**. It describes possible information paths through compressed hidden states. A token far outside the current window is no longer directly available as a key at that layer, and a dependency path does not establish reliable retrieval of an arbitrary distant detail. Keep trained length, configured limits and evaluated usefulness separate.
+That receptive field is **not the trained context length**. Once a token falls outside the 4,096-token window, a layer can no longer attend to its key directly and must rely on whatever summary survived through intermediate hidden states. Always distinguish trained length, configured limits, and evaluated retrieval accuracy.
 
 ## Training and instruction tuning
 
-The paper does not disclose a full pretraining mixture, token budget or optimization recipe. It does describe the architecture and evaluation, and presents instruction tuning on publicly available Hugging Face datasets as a preliminary demonstration. That supports the possibility of adapting the base model; it does not identify the exact datasets, loss mask, learning rate or example count.[^report]
+The paper focuses on architecture and evaluation without disclosing its pretraining data mixture, token count, or optimization schedule. It demonstrates instruction tuning on publicly available Hugging Face datasets to show that the base model adapts cleanly, without publishing the exact dataset mix, loss mask, or hyperparameters.[^report]
 
-The base checkpoint is not an assistant. The instruction variant expects its own prompt format, and system prompting changes its behavior. Prompt guardrails and a bounded unsafe prompt evaluation are not a general safety guarantee.[^report][^card]
+The v0.1 base checkpoint is a raw text predictor rather than a chat assistant. The Instruct variant expects its own prompt template, and system guardrails shift behavior within a bounded safety-utility tradeoff rather than providing a complete safety guarantee.[^report][^card]
 
 <details>
 <summary>Source identity and context discrepancy</summary>
 
-The inspected Mistral-7B-v0.1 configuration gives window 4,096, max positions 32,768 and rotary base 10,000. The original paper's architecture table lists context 8,192. This study records both rather than silently substitute one for the other.[^config][^report]
+The inspected Mistral-7B-v0.1 configuration sets `sliding_window` to 4,096, `max_position_embeddings` to 32,768, and RoPE base to 10,000, whereas the paper's architecture table lists context length 8,192. Both values are recorded here rather than substituting one for the other.[^config][^report]
 
-Targeted implementation inspection uses Transformers v4.57.1, MistralAttention and MistralModel.forward. The current official inference repository is separately Apache 2.0; it is not asserted to be the original 2023 training implementation.[^code][^release]
+Targeted code inspection covers `MistralAttention` and `MistralModel.forward` in Transformers v4.57.1. The separate official inference repository also ships under Apache 2.0 and is distinct from the original 2023 training codebase.[^code][^release]
 
 </details>
 
 ## Prefill and decoding
 
-Prefill processes a known prompt. The report describes chunking large prompts so each chunk reads its own causal positions plus a recent cached window. Generation then appends a chosen token, advances its absolute position and updates the recent cache. Cache storage indices and rotary position indices are different: a reused storage slot must not reset the token's position.[^report]
+Long prompts are prefilled in chunks so each chunk attends over its own causal prefix plus the recent cached window. Decoding then appends one token at a time, advances its absolute position, and writes into the rolling buffer while keeping cache slot indices separate from RoPE positions.[^report]
 
-An efficient serving implementation needs a mask and cache that agree at chunk boundaries. The model's 4,096 window does not mean every request must contain exactly 4,096 tokens, nor that attention should ignore causality within a chunk.
+Serving kernels need masks and caches that stay aligned across chunk boundaries. A 4,096-token window neither forces prompts to be multiples of 4,096 nor relaxes causality within a chunk.
 
 <FocusCanvas size="figure" label="For a current prompt chunk, each token reads the permitted part of the preceding cache and the causal prefix of its own chunk; older past and future current chunk positions are masked.">
   <SourceFigure id="figure-3" minWidth={560} src="/figures/model-studies/mistral-7b/chunked-prefill.png" alt="For a current prompt chunk, each token reads the permitted part of the preceding cache and the causal prefix of its own chunk; older past and future current chunk positions are masked.">
@@ -122,34 +120,34 @@ An efficient serving implementation needs a mask and cache that agree at chunk b
   </SourceFigure>
 </FocusCanvas>
 
-In Figure 3, the current chunk remains causal even though all its tokens are already known to the server. The cache contributes only keys inside the moving window; the older past contributes none. A prefill kernel must implement both restrictions together.
+In [Figure 3](#figure-3), tokens in the current chunk remain strictly causal even though the full prompt chunk is already available, while the cache contributes only keys inside the active window and masks out older history.
 
 ## Evaluation
 
-Under the paper's own evaluation pipeline, Mistral 7B reaches 60.1% MMLU at five shots versus 55.6% for Llama 2 13B. HumanEval at zero shots is 30.5% versus 18.9%. GSM8K is 52.2% versus 34.3%, but that result uses eight shot prompting and majority selection over eight attempts.[^report]
+Under the paper's evaluation harness, Mistral 7B reaches 60.1% five-shot MMLU versus 55.6% for Llama 2 13B, and 30.5% zero-shot HumanEval versus 18.9%. On GSM8K, it reaches 52.2% versus 34.3% using eight-shot prompting with majority voting across eight samples.[^report]
 
-These are author reported checkpoint comparisons, not isolated GQA or sliding window ablations. The models differ in training as well as architecture. The report's limited settings support its historical efficiency case, not a claim that one attention mechanism caused every gain or that these are current benchmark rankings.
+Because Mistral 7B and Llama 2 13B differ in training data and recipe as well as architecture, these checkpoint comparisons highlight Mistral's overall efficiency rather than isolating the standalone impact of GQA or sliding windows.
 
 <details>
 <summary>Two reported results whose conditions matter</summary>
 
-The report claims a 2× speed improvement at 16K sequence length with a 4,096 window using modified FlashAttention and xFormers. It does not specify enough hardware, precision and batch conditions to turn that into a portable serving promise.[^report]
+The paper reports a 2× speedup at 16K sequence length with a 4,096 window using modified FlashAttention and xFormers, without full hardware, precision, and batch details needed to generalize that factor across serving stacks.[^report]
 
-Its guardrail experiment declines all 175 tested unsafe prompts with the proposed system prompt. On its MT-Bench runs, the mean changes from 6.84 ± 0.07 without that prompt to 6.58 ± 0.05 with it, over ten iterations. This illustrates a bounded safety/utility tradeoff, not complete protection against unsafe requests. These results belong to the Instruct experiment, not the selected base model.[^report]
+In its guardrail test on the Instruct variant, adding the proposed system prompt refuses all 175 tested unsafe prompts while nudging MT-Bench mean scores from 6.84 ± 0.07 down to 6.58 ± 0.05 across ten runs. That illustrates a concrete safety-utility tradeoff on the Instruct model rather than universal protection.[^report]
 
 </details>
 
-For reproduction, note that the paper uses a hand-verified MBPP subset and no-context TriviaQA. The latter differs from some Llama 2 report settings. Keeping those benchmark contracts explicit is more useful than treating every displayed score as interchangeable.[^report]
+When reproducing scores, note that the paper uses a hand-verified MBPP subset and no-context TriviaQA, which differs from some Llama 2 evaluation settings.[^report]
 
 ## Limitations and open questions
 
-The training disclosure is insufficient for an exact reproduction. Sliding attention exchanges direct access to old KV for bounded state; the useful long context limit must be evaluated on the intended task rather than read from a theoretical receptive field.[^report]
+Undisclosed training data and compute prevent an exact reproduction. Sliding attention trades direct access to distant keys for bounded memory, so useful long-context reach must be measured on the target task rather than inferred from the theoretical receptive field.[^report]
 
-Base v0.1, later Mistral releases and instruction variants are distinct artifacts. Context, tokenizer and backend behavior should be rechecked when changing versions. This study has not measured throughput, quality or memory on local hardware.
+Base v0.1, Instruct variants, and later Mistral releases are distinct artifacts with different context, tokenizer, and serving behaviors. No local throughput, memory, or quality benchmarks were run for this study.
 
 ## Lessons and related models
 
-Separate KV head sharing, attention reach and cache implementation. They solve different problems and require different evidence. Continue with [Mixtral](/architectures/models/mixtral/) for conditional FFN computation, or [Attention and memory](/architectures/evolution/attention-and-memory/) for the broader design space.
+Keep KV head sharing, attention reach, and cache eviction separate: they solve different bottlenecks and need separate verification. Continue with [Mixtral](/architectures/models/mixtral/) for conditional FFN computation, or [Attention and memory](/architectures/evolution/attention-and-memory/) for the broader design space.
 
 [^report]: Albert Q. Jiang et al. [Mistral 7B](https://arxiv.org/abs/2310.06825v1), 2023 version 1, sections 2 to 5; Tables 1 to 4 and benchmark settings.
 

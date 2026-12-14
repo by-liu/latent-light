@@ -1,11 +1,12 @@
 ---
 title: Qwen2.5
 description: A dense language baseline shaped by data curation, three-stage alignment and careful context configuration.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
 import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
+import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://arxiv.org/pdf/2412.15115v2" modelHref="https://huggingface.co/Qwen/Qwen2.5-7B-Instruct" modelName="Qwen/Qwen2.5-7B-Instruct" />
 
@@ -56,17 +57,27 @@ The representative decoder has 28 layers, hidden width 3,584, intermediate FFN w
 
 In the inspected attention path, the new keys and values are appended to the cache before the attention backend runs. Four KV heads are shared across 28 query heads. This saves persistent KV storage compared with storing 28 independent KV heads; it does not shorten the history or make attention linear in prompt length.[^code]
 
-For sequence length <MathExpression tex="n" />, batch one, BF16 keys and values, and no cache quantization, the ideal cache payload is a local derivation from the config:[^config]
+For sequence length <MathExpression tex="n" />, batch one, BF16 keys and values, and no cache quantization, [Equation (1)](#equation-1) derives the ideal KV cache payload from the config:[^config]
 
 <MathExpression display number="1" tex="M_{\mathrm{KV}}=2\times28\times n\times4\times128\times2=57{,}344n\quad\text{bytes}" />
 
-The factors are keys/values, layers, tokens, KV heads, head width and bytes per element. At 131,072 tokens this is exactly 7 GiB of KV payload, before weights, activations and allocator overhead. It is not a measured deployment footprint.
+The factors are keys/values, layers, tokens, KV heads, head width and bytes per element. At 131,072 tokens, KV cache alone reaches **7 GiB** before weights, activations and allocator overhead.
 
-The embedding/output allocation has 152,064 slots. The report's tokenizer discussion uses a different vocabulary count. An allocated matrix dimension and a tokenizer's enumerated vocabulary are not interchangeable counts.[^config][^pretraining]
+Note that the embedding and output matrices allocate 152,064 rows for hardware alignment, which is slightly larger than the tokenizer's enumerated vocabulary count.[^config][^pretraining]
 
 ## Training: demonstrations, preferences, experience
 
-Pretraining starts at 4K and extends to 32K late in training. The RoPE base increases from 10,000 to 1,000,000. The report discusses YaRN and Dual Chunk Attention for operation beyond trained lengths. These are separate from the standard decoder's learned weights.[^context]
+Pretraining starts at 4K and extends to 32K late in training while raising the RoPE base from 10,000 to 1,000,000. Beyond 32K, the report relies on YaRN and Dual Chunk Attention at inference time.[^context]
+
+[Figure 2](#figure-2) traces how Qwen2.5's three post-training stages build on one another: demonstrations establish baseline behavior, offline preferences add comparison signals, and online rollouts let the policy learn from its own mistakes.[^posttraining]
+
+<FocusCanvas size="wide" label="Qwen2.5 three-stage post-training pipeline: SFT, offline DPO, and online GRPO">
+<ModelFlow id="figure-2" title="Qwen2.5 post-training: three distinct learning signals" lanesJson='[{"label":"Staged alignment pipeline","note":"Each stage addresses a different failure mode: imitation alone plateaus, fixed pairs drift off-policy, and online rollouts require a reliable reward signal.","steps":[{"label":"1. SFT","detail":"1M+ curated demonstrations (2 epochs, 32K context) using math rejection sampling and code sandbox checks"},{"label":"2. Offline DPO","detail":"150K preference pairs (1 epoch) combining human judgments and pass/fail test verification","accent":true},{"label":"3. Online GRPO","detail":"8 sampled rollouts per query scored by a learned reward model, prioritizing high-variance prompts"}]}]' footer="Stage order and sample counts follow Section 4 of the Qwen2.5 technical report; full reward-model datasets remain undisclosed.">
+
+**Figure 2.** From demonstrations to preferences to on-policy rollouts in Qwen2.5 post-training. Original synthesis from Sections 4.1–4.3.[^posttraining]
+
+</ModelFlow>
+</FocusCanvas>
 
 | Stage | What is optimized | Disclosed recipe |
 | --- | --- | --- |

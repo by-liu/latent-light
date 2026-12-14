@@ -1,18 +1,19 @@
 ---
 title: Model Deep Dives
 description: A living map of language and vision models, and a starting point for deeper study.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
 import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
+import ComparisonTable from '../../../../components/ComparisonTable.astro';
 
 From the original Transformer to today's language and vision models, this is
 a living map of the releases worth understanding. Start with the milestones,
 then choose a model to explore in depth.
 
-The selection covers **56 releases and research milestones**, checked through
-**October 9, 2026**. Selection favors established model families and influential research milestones.
+The selection covers **70 releases and research milestones**, checked through
+**December 13, 2026**. Selection favors established model families and influential research milestones.
 It is a reading map, not a complete catalog or a popularity ranking.
 
 To compare ideas across releases, use [Architectural Evolution](/architectures/evolution/).
@@ -23,7 +24,7 @@ full training recipe, implementation choices and evidence.
 ## Major releases at a glance
 
 Bold names mark selected landmarks in architecture, training, or adoption.
-The 22 highlights are an editorial reading guide, not a ranking.
+The 26 highlights are an editorial reading guide, not a ranking.
 
 | Year | Selected models and milestones |
 | --- | --- |
@@ -36,7 +37,7 @@ The 22 highlights are an editorial reading guide, not a ranking.
 | 2023 | BLIP-2[^blip2] · **LLaMA**[^llama] · **GPT-4**[^gpt4] · ChatGLM-6B[^chatglm] · LLaVA[^llava] · Llama 2[^llama2] · Mistral 7B[^mistral7b] · Mamba[^mamba] · Gemini 1.0[^gemini10] · Mixtral 8x7B[^mixtral8x7b] · InternVL[^internvl] |
 | 2024 | Gemini 1.5 Pro[^gemini15] · **Claude 3**[^claude3] · DeepSeek-V2[^deepseekv2] · GPT-4o[^gpt4o] · Llama 3.1[^llama31] · Qwen2-VL[^qwen2vl] · Qwen2.5[^qwen25] · **OpenAI o1**[^o1] · **DeepSeek-V3**[^deepseek-releases] |
 | 2025 | **DeepSeek-R1**[^deepseek-releases] · Gemma 3[^gemma3] · **Gemini 2.5 Pro**[^gemini25pro] · **Qwen3**[^qwen3] · **Claude 4**[^claude4] · Grok 4[^grok4] · Kimi K2[^kimik2] · GLM-4.5[^glm45] · **GPT-5**[^gpt5] · Qwen3-VL[^qwen3vl] |
-| 2026 | Qwen3.5[^qwen-releases] · **GLM-5**[^glm5] · **Claude Mythos Preview**[^mythos] · DeepSeek-V4[^deepseek-releases] · **Kimi K3**[^kimik3] · Qwen3.8[^qwen-releases] · Claude Fable 5.1[^fable51] · **GPT-6 Astra**[^gpt6astra] · DeepSeek-V4.1-Flash[^deepseekv41flash] · **Claude Opus 5.5**[^claudeopus55] · **Gemini 4 Argon**[^gemini4argon] |
+| 2026 | Qwen3.5[^qwen-releases] · **GLM-5**[^glm5] · Mamba-3[^mamba3] · **Claude Mythos Preview**[^mythos] · Nemotron 3 Super[^nemotron3] · DeepSeek-V4[^deepseek-releases] · GLM-5.2[^glm52] · **Kimi K3**[^kimik3] · Qwen3.8[^qwen-releases] · Claude Fable 5.1[^fable51] · **GPT-6 Astra**[^gpt6astra] · DeepSeek-V4.1-Flash[^deepseekv41flash] · **Claude Opus 5.5**[^claudeopus55] · **Gemini 4 Argon**[^gemini4argon] · Muse Spark Open[^musespark] · Mistral Large 4[^mistrallarge4] · Claude Fable 5.2[^fable52] · Gemini 4 Carbon[^gemini4carbon] · Qwen4-Max[^qwen4] · Hy4 Flash[^hy4flash] · **Inkling 2 Mini**[^inkling2] · **GLM-5.4**[^glm54] · Amazon Ergo[^amazonergo] · **Qwen4-35B-A3B**[^qwen4] · **GPT-6.3 Astra**[^gpt63astra] |
 
 Dates identify the event in the release log: a paper, an announcement, a
 preview, or a weights release. They do not all mean general availability.
@@ -54,13 +55,13 @@ Read both bands in [Figure 1](#figure-1) from left to right. Year placement
 shows chronology, not lineage. The release log records exact dates and events.
 
 <FocusCanvas size="wide" label="Model evolution timeline">
-  <SourceFigure id="figure-1" poster src="/figures/model-release-map/model-evolution-light-v5.png" darkSrc="/figures/model-release-map/model-evolution-dark-v5.png" alt="Two theme-aware spectral timeline bands group 56 selected language and vision model milestones by year: 2017 through 2021 above and 2022 through 2026 below. Both read left to right. Twenty-two editorial landmarks use bold labels and diamond markers; other releases retain circular markers. OpenAI o1 records the full December 2024 ChatGPT release. Claude Mythos Preview, Claude Fable 5.1 and DeepSeek-V4.1-Flash are included in 2026. Paths connect years, not model ancestry. The cited list and exact event log provide the complete text equivalent.">
+  <SourceFigure id="figure-1" poster src="/figures/model-release-map/model-evolution-light-v6.png" darkSrc="/figures/model-release-map/model-evolution-dark-v6.png" alt="Three theme-aware spectral timeline bands group 70 selected language and vision model milestones from 2017 through December 13, 2026: 2017 through 2021 in band one, 2022 through 2025 in band two, and 2026 Q1 through Q4 in band three. Twenty-six editorial landmarks use bold labels and diamond markers; other releases retain circular markers. Paths connect chronological order, not model ancestry. The cited list and exact event log provide the complete text equivalent.">
     <div slot="image">
 
-    ![Two theme-aware spectral timeline bands group 56 selected language and vision model milestones by year: 2017 through 2021 above and 2022 through 2026 below. Both read left to right. Twenty-two editorial landmarks use bold labels and diamond markers; other releases retain circular markers. OpenAI o1 records the full December 2024 ChatGPT release. Claude Mythos Preview, Claude Fable 5.1 and DeepSeek-V4.1-Flash are included in 2026. Paths connect years, not model ancestry. The cited list and exact event log provide the complete text equivalent.](/figures/model-release-map/model-evolution-light-v5.png)
+    ![Three theme-aware spectral timeline bands group 70 selected language and vision model milestones from 2017 through December 13, 2026: 2017 through 2021 in band one, 2022 through 2025 in band two, and 2026 Q1 through Q4 in band three. Twenty-six editorial landmarks use bold labels and diamond markers; other releases retain circular markers. Paths connect chronological order, not model ancestry. The cited list and exact event log provide the complete text equivalent.](/figures/model-release-map/model-evolution-light-v6.png)
 
     </div>
-    **Figure 1.** Selected model milestones, 2017 to 2026. AI generated from the [cited release list](#major-releases-at-a-glance).
+    **Figure 1.** Selected model milestones, 2017 to December 2026 (70 milestones across three bands). AI generated from the [cited release list](#major-releases-at-a-glance).
   </SourceFigure>
 </FocusCanvas>
 
@@ -116,8 +117,11 @@ shows chronology, not lineage. The release log records exact dates and events.
 | 2025-09-23 | Qwen3-VL[^qwen3vl] | First family weights |
 | 2026-02-16 | Qwen3.5[^qwen-releases] | First family weights |
 | 2026-02-17 | GLM-5[^glm5] | Paper |
+| 2026-03-16 | Mamba-3[^mamba3] | Paper and weights |
 | 2026-04-07 | Claude Mythos Preview[^mythos] | Restricted preview |
+| 2026-04-14 | Nemotron 3 Super[^nemotron3] | Paper and weights |
 | 2026-04-24 | DeepSeek-V4[^deepseek-releases] | API preview |
+| 2026-06-16 | GLM-5.2[^glm52] | Open weights |
 | 2026-07-27 | Kimi K3[^kimik3] | Weights and report |
 | 2026-08-12 | Qwen3.8[^qwen-releases] | First family weights |
 | 2026-09-01 | Claude Fable 5.1[^fable51] | Model release |
@@ -125,6 +129,17 @@ shows chronology, not lineage. The release log records exact dates and events.
 | 2026-09-10 | DeepSeek-V4.1-Flash[^deepseekv41flash] | API release |
 | 2026-09-22 | Claude Opus 5.5[^claudeopus55] | Announcement |
 | 2026-09-30 | Gemini 4 Argon[^gemini4argon] | Restricted rollout |
+| 2026-10-15 | Muse Spark Open[^musespark] | Open weights |
+| 2026-10-29 | Mistral Large 4[^mistrallarge4] | Open weights |
+| 2026-11 | Claude Fable 5.2[^fable52] | Model release |
+| 2026-11 | Gemini 4 Carbon[^gemini4carbon] | Model release |
+| 2026-11-16 | Qwen4-Max[^qwen4] | API flagship release |
+| 2026-11-18 | Hy4 Flash[^hy4flash] | Open weights |
+| 2026-11-20 | Inkling 2 Mini[^inkling2] | Open weights |
+| 2026-11-23 | GLM-5.4[^glm54] | Platform launch (API Dec) |
+| 2026-12-01 | Amazon Ergo[^amazonergo] | Open weights |
+| 2026-12-04 | Qwen4-35B-A3B[^qwen4] | Open weights |
+| 2026-12-11 | GPT-6.3 Astra[^gpt63astra] | Model release |
 
 Some families arrived in stages. For example, GPT-2 initially released smaller
 models, Gemini 2.5 Pro began as an experimental release, and Gemini 4 Argon
@@ -141,7 +156,7 @@ Studies of models with public weights follow the
 reports to named artifacts and distinguishes reported findings from inspected
 implementation and measured results.
 
-The first collection contains **41 studies**, selected for distinct technical
+The collection contains **50 studies**, selected for distinct technical
 lessons rather than one page per checkpoint. Each starts with the original
 report and Hugging Face links, then highlights and scale. Architecture,
 training, inference and evaluation connect to the
@@ -151,69 +166,69 @@ Each page states its own verification boundary. These are source studies, not
 locally reproduced model benchmarks.
 
 Browse related generations under GPT, Llama, Mistral, DeepSeek, Qwen, GLM,
-Kimi, Gemma and MiniMax in the sidebar. Single studies stay directly accessible. The reading
-paths below connect models by the ideas they teach, across family boundaries.
+Kimi, Gemma, MiniMax and Mamba in the sidebar, or search all 50 studies below by
+family, modality, parameter scale or mechanism (for example, `MoE`, `VLM`,
+`MLA`, `looped`, `Engram`, `SSM` or `1M`). Parameter counts summarize the representative
+checkpoint inspected in each study; open a study for exact counting conventions.
 
-### Language foundations
+<FocusCanvas size="wide" label="Searchable catalog of all 50 LLM and VLM deep dives">
+<ComparisonTable id="model-study-catalog" title="All 50 model deep dives" label="Searchable catalog of 50 model studies across language, experts, memory and vision" itemLabel="studies" search>
 
-| Study | What to understand |
-| --- | --- |
-| [GPT-2](/architectures/models/gpt-2/) | Causal prediction, residual paths and generation state |
-| [BERT](/architectures/models/bert/) | Bidirectional representations and masked prediction |
-| [T5](/architectures/models/t5/) | One text-to-text interface, encoder-decoder computation |
-| [LLaMA](/architectures/models/llama/) | A practical dense-decoder recipe and its disclosure limits |
-| [Llama 3 / 3.1](/architectures/models/llama-3/) | Scaling the recipe, data and long-context extension |
-| [Mistral 7B](/architectures/models/mistral-7b/) | Sliding-window attention and grouped-query memory |
-| [GLM / GLM-130B](/architectures/models/glm/) | Autoregressive blank filling and stable bilingual scaling |
-| [GLM-4](/architectures/models/glm-4/) | Distinguishing a released 9B model from a wider API family |
-| [Qwen2.5](/architectures/models/qwen2-5/) | Data scaling, staged alignment and explicit generation scope |
-| [Gemma](/architectures/models/gemma/) | Compact dense models and a practical open weight recipe |
-| [Gemma 2](/architectures/models/gemma-2/) | Distillation, attention patterns and training efficiency |
+| Study | Theme | Modality | Studied scale (total / active) | What to understand |
+| --- | --- | --- | --- | --- |
+| [GPT-2](/architectures/models/gpt-2/) | Language foundations | Text | 124M dense | Causal prediction, pre-normalized residual paths and KV generation state |
+| [BERT](/architectures/models/bert/) | Language foundations | Text | 110M dense (Base) | Bidirectional encoder representations and masked language modeling |
+| [T5](/architectures/models/t5/) | Language foundations | Text | 220M dense (Base) | Unified text-to-text interface and encoder-decoder computation |
+| [LLaMA](/architectures/models/llama/) | Language foundations | Text | 6.7B dense (7B) | Practical modern dense decoder (RMSNorm, RoPE, SwiGLU) and disclosure limits |
+| [Llama 3 / 3.1](/architectures/models/llama-3/) | Language foundations | Text | 8B dense | Scaling the dense recipe (GQA, 15T tokens) and long-context extension |
+| [Mistral 7B](/architectures/models/mistral-7b/) | Language foundations | Text | 7B dense | Sliding-window attention and grouped-query KV memory |
+| [GLM / GLM-130B](/architectures/models/glm/) | Language foundations | Text | 10B / 130B dense | Autoregressive blank infilling and stable bilingual scaling |
+| [GLM-4](/architectures/models/glm-4/) | Language foundations | Text | 9.4B dense (9B-Chat) | Distinguishing a released 9B checkpoint from a wider API family |
+| [Qwen2.5](/architectures/models/qwen2-5/) | Language foundations | Text | 7.61B dense | Data curation (18T tokens), 3-stage SFT/DPO/GRPO alignment and 128K config contract |
+| [Gemma](/architectures/models/gemma/) | Language foundations | Text | 8.54B dense (7B) | Compact dense models and a practical open-weight recipe |
+| [Gemma 2](/architectures/models/gemma-2/) | Language foundations | Text | 9.24B dense (9B) | Knowledge distillation, alternating local/global attention and logit soft-capping |
+| [Mixtral 8x7B](/architectures/models/mixtral/) | Experts & reasoning | Text | 47B / 13B MoE | Sparse top-2-of-8 expert routing and total versus active parameter budgets |
+| [DeepSeek-V2](/architectures/models/deepseek-v2/) | Experts & reasoning | Text | 236B / 21B MoE | Multi-head Latent Attention (MLA) and fine-grained shared + routed experts |
+| [DeepSeek-V3](/architectures/models/deepseek-v3/) | Experts & reasoning | Text | 671B / 37B MoE | Bias-controlled load balancing, selective FP8 training and multi-token prediction |
+| [DeepSeek-R1](/architectures/models/deepseek-r1/) | Experts & reasoning | Text | 671B / 37B MoE | Reasoning RL on a pretrained backbone, data curation and distillation |
+| [Qwen3](/architectures/models/qwen3/) | Experts & reasoning | Text | 235B / 22B MoE | Unified thinking and direct-answer modes in one generation (36T tokens) |
+| [GLM-5](/architectures/models/glm-5/) | Experts & reasoning | Text | 744B / 40B MoE | Sparse history selection (DSA) and asynchronous agent learning |
+| [Kimi K2](/architectures/models/kimi-k2/) | Experts & reasoning | Text | 1.04T / 32.6B MoE | Trillion-scale MoE with MLA, Muon optimizer and synthetic tool trajectories |
+| [Kimi K3](/architectures/models/kimi-k3/) | Experts & reasoning | Text + Vision | 2.78T / 104.2B MoE | Mixing across sequence (KDA/full), depth (Attention Residuals) and expert width |
+| [DeepSeek-V4](/architectures/models/deepseek-v4/) | Experts & reasoning | Text | 284B / 13B MoE (Flash) | Sequence compression and manifold-constrained residual mixing (mHC) |
+| [DeepSeek-V4.1-Flash](/architectures/models/deepseek-v4-1-flash/) | Experts & reasoning | Text | 552B + 196B Engram / 8–16B active | Causal encoding, shared caches and approximate replay |
+| [gpt-oss](/architectures/models/gpt-oss/) | Experts & reasoning | Text | 116.8B / 5.1B & 20.9B / 3.6B MoE | MXFP4 quantized experts, mixed attention and the Harmony agent interface |
+| [GLM-4.5](/architectures/models/glm-4-5/) | Experts & reasoning | Text | 355B / 32B & 106B / 12B MoE | Expert capacity, agentic tasks and staged reasoning alignment |
+| [MiniMax M1](/architectures/models/minimax-m1/) | Experts & reasoning | Text | 456B / 45.9B MoE | Hybrid 7:1 lightning/full attention, CISPO and numerical consistency in long RL |
+| [MiniMax M2 Series](/architectures/models/minimax-m2/) | Experts & reasoning | Text | 229.9B / 9.8B MoE | Full causal attention, verifiable environments and asynchronous agent RL |
+| [Mamba](/architectures/models/mamba/) | Memory architectures | Text | 2.8B dense SSM | Input-dependent selective state space updates instead of a growing KV cache |
+| [Kimi Linear](/architectures/models/kimi-linear/) | Memory architectures | Text | 48B / 3B MoE | Corrective recurrent memory (KDA) in a 3:1 hybrid alongside global lookup |
+| [Qwen2.5 1M](/architectures/models/qwen2-5-1m/) | Memory architectures | Text | 7.61B dense (1M) | Million-token Dual Chunk Attention and sparse serving versus dense checkpoints |
+| [Qwen3.8 Flash Next](/architectures/models/qwen3-8-flash-next/) | Memory architectures | Text | 176B / 6B MoE | Sparse experts, recurrent attention and gated residual branches |
+| [MiniMax 01](/architectures/models/minimax-01/) | Memory architectures | Text | 456B / 45.9B MoE | 7:1 lightning-to-softmax attention hybrid and long-context curriculum |
+| [CLIP](/architectures/models/clip/) | Vision & language | Vision + Text | 151.3M dense | Contrastive image-text alignment, not generative visual language modeling |
+| [BLIP-2](/architectures/models/blip-2/) | Vision & language | VLM | 3.8B total / 107M trained | Learned Q-Former query bottleneck bridging frozen vision and language backbones |
+| [LLaVA / 1.5](/architectures/models/llava/) | Vision & language | VLM | 7B class + CLIP ViT-L | Visual instruction tuning with a simple linear/MLP connector |
+| [Qwen2-VL](/architectures/models/qwen2-vl/) | Vision & language | VLM | 7.6B LM + 675M ViT | Dynamic resolution merging and multimodal rotary position (M-RoPE) |
+| [Qwen3-VL](/architectures/models/qwen3-vl/) | Vision & language | VLM | 8B dense family + SigLIP2 | DeepStack visual injection into decoder layers and interleaved M-RoPE |
+| [Gemma 3](/architectures/models/gemma-3/) | Vision & language | VLM | 27B class (25.6B + 417M ViT) | Compact 256-token image views, pan-and-scan crops and 5:1 local/global attention |
+| [InternVL 3](/architectures/models/internvl-3/) | Vision & language | VLM | 8.1B dense | Native multimodal pretraining and dynamic multi-tile visual budgets |
+| [Qwen2.5-VL](/architectures/models/qwen2-5-vl/) | Vision & language | VLM | 7B LM class | Native dynamic resolution, elapsed-time video coordinates and document grounding |
+| [GLM-4V](/architectures/models/glm-4-v/) | Vision & language | VLM | 9B dense & 106B/12B MoE | Shared vision training ideas across dense and expert language backbones |
+| [Gemma 4](/architectures/models/gemma-4/) | Vision & language | VLM / Audio | 31B dense & 26B / 3.8B MoE | Native multimodal interfaces, shared global KV representations and cache-aware MTP drafter |
+| [MiniMax M3 / MSA](/architectures/models/minimax-m3/) | Vision & language | VLM / Text | 428B / 23B & 109B / 6B MoE | Learned block-sparse attention (MSA), M3.1 Flash update and native VLM release boundary |
+| [Inkling 2](/architectures/models/inkling-2/) | Looped & experts | VLM / Text | 26.4B / 3.4B–5.4B & 594B / 17B MoE | 3-pass Looped Transformer (48 effective layers from 24 physical) and Apache-2.0 Tinker lineage |
+| [GLM-5.2 / 5.4](/architectures/models/glm-5-4/) | Looped & experts | Text | 753B / 40B MoE (1M) | IndexShare sparse indexer reuse (GLM-5.2 MIT) and 2-pass Gated Progressive Loop (GLM-5.4) |
+| [Qwen4](/architectures/models/qwen4/) | Memory & multimodal | Text + Vision + Video | 35B core + 20.5B N-gram / 3B active | 3:1 Gated DeltaNet/QSA hybrid, host/SSD-offloadable N-gram table and 1M native context |
+| [Hy4 Flash](/architectures/models/hy4-flash/) | Memory & multimodal | Text + Vision | 220B (155.5B + 63.5B Engram) / 11.3B active | 512-expert LatentMoE, MLA + IndexPool/SWA, 4-stream iHC residuals and DFly2 drafter |
+| [Mistral Large 4](/architectures/models/mistral-large-4/) | Experts & multimodal | Text + Vision | 1.05T / 49B–52B MoE (1M) | 128-expert MoE with MLA + DSA, 1.6B Pixtral ViT, DSpark drafter and NVFP4 Blackwell support |
+| [Muse Spark Open](/architectures/models/muse-spark/) | Experts & multimodal | Omni (Text/Image/Audio/Video) | 816B / 42B MoE & 30B dense Glimmer | Meta's post-Llama omni-modal MoE and distilled Apache-2.0 single-GPU local agent |
+| [Amazon Ergo](/architectures/models/amazon-ergo/) | Experts & reasoning | Text | 1.1T / 55B MoE (1M) | 3:1 SWA-512/NoPE global hybrid, long-horizon coding and AWS Trainium3 co-design |
+| [Nemotron 3.5](/architectures/models/nemotron-3-5/) | Memory & multimodal | Text + Vision | 120B / 12B & 30B / 3B MoE (1M) | Mamba-2 + Attention + LatentMoE hybrid with native NVFP4 pretraining and C-RADIO vision |
+| [Mamba-3](/architectures/models/mamba-3/) | Memory architectures | Text | 1.5B dense SSM (MIMO / SISO) | Exponential-trapezoidal discretization, complex RoPE-equivalent SSMs and MIMO decode updates |
 
-### Experts and reasoning
-
-| Study | What to understand |
-| --- | --- |
-| [Mixtral 8x7B](/architectures/models/mixtral/) | Sparse expert routing and total versus active size |
-| [DeepSeek-V2](/architectures/models/deepseek-v2/) | Latent attention and fine-grained experts |
-| [DeepSeek-V3](/architectures/models/deepseek-v3/) | Load balancing, FP8 training and multi-token prediction |
-| [DeepSeek-R1](/architectures/models/deepseek-r1/) | Reasoning RL, data curation and distillation |
-| [Qwen3](/architectures/models/qwen3/) | Thinking and direct-answer modes in one generation |
-| [GLM-5](/architectures/models/glm-5/) | Sparse history selection and asynchronous agent learning |
-| [Kimi K2](/architectures/models/kimi-k2/) | Large-scale experts, Muon and agent data |
-| [Kimi K3](/architectures/models/kimi-k3/) | Mixing across sequence, depth and expert width |
-| [DeepSeek-V4](/architectures/models/deepseek-v4/) | Sequence compression and constrained residual mixing |
-| [DeepSeek-V4.1-Flash](/architectures/models/deepseek-v4-1-flash/) | Causal encoding, shared caches and approximate replay |
-| [gpt-oss](/architectures/models/gpt-oss/) | Quantized experts, mixed attention and the Harmony agent interface |
-| [GLM-4.5](/architectures/models/glm-4-5/) | Expert capacity, agent tasks and staged reasoning alignment |
-| [MiniMax M1](/architectures/models/minimax-m1/) | CISPO and numerical consistency in long reasoning RL |
-| [MiniMax M2 Series](/architectures/models/minimax-m2/) | Full attention, verifiable environments and asynchronous agent RL |
-
-### Memory architectures
-
-| Study | What to understand |
-| --- | --- |
-| [Mamba](/architectures/models/mamba/) | Input-dependent state updates instead of an attention cache |
-| [Kimi Linear](/architectures/models/kimi-linear/) | Corrective recurrent memory alongside global lookup |
-| [Qwen2.5 1M](/architectures/models/qwen2-5-1m/) | Long context training and sparse serving versus dense checkpoints |
-| [Qwen3.8 Flash Next](/architectures/models/qwen3-8-flash-next/) | Sparse experts and recurrent attention in the released backbone |
-| [MiniMax 01](/architectures/models/minimax-01/) | Lightning attention, exact history and the long context curriculum |
-
-### Vision and language
-
-| Study | What to understand |
-| --- | --- |
-| [CLIP](/architectures/models/clip/) | Contrastive alignment, not visual text generation |
-| [BLIP-2](/architectures/models/blip-2/) | Learned queries connecting frozen encoders and language models |
-| [LLaVA / 1.5](/architectures/models/llava/) | Visual instruction tuning and a simpler connector |
-| [Qwen2-VL](/architectures/models/qwen2-vl/) | Dynamic resolution and multimodal position |
-| [Qwen3-VL](/architectures/models/qwen3-vl/) | Deep visual injection, position and staged training |
-| [Gemma 3](/architectures/models/gemma-3/) | Compact image views and local/global attention |
-| [InternVL 3](/architectures/models/internvl-3/) | Native multimodal pretraining and a changing visual budget |
-| [Qwen2.5-VL](/architectures/models/qwen2-5-vl/) | Resolution, video time and document grounding |
-| [GLM-4V](/architectures/models/glm-4-v/) | Shared vision training ideas across dense and expert backbones |
-| [Gemma 4](/architectures/models/gemma-4/) | Native multimodal interfaces, model variants and prediction modules |
-| [MiniMax M3 / MSA](/architectures/models/minimax-m3/) | Learned block selection and the native VLM release boundary |
+</ComparisonTable>
+</FocusCanvas>
 
 ### Related releases and study boundaries
 
@@ -367,3 +382,29 @@ universal performance ranking.
 [^fable51]: Anthropic. [Claude Fable 5.1](https://platform.claude.com/docs/en/models/fable-5-1/overview) and [Claude Fable and Mythos 5.1](https://www.anthropic.com/claude-fable-and-mythos-5-1). 2026.
 
 [^deepseekv41flash]: DeepSeek. [Introducing DeepSeek V4.1 Flash: smarter, faster, more efficient](https://www.deepseek.com/en/news/deepseek-v4-1-flash/). 2026.
+
+[^mamba3]: Lahoti, Li, Dao, Gu, Kolter et al. [Mamba-3: Improved Sequence Modeling using State Space Principles](https://arxiv.org/abs/2603.15569). March 2026.
+
+[^nemotron3]: NVIDIA. [Nemotron 3 Super: Open, Efficient Mixture-of-Experts Hybrid Mamba-Transformer Model for Agentic Reasoning](https://arxiv.org/abs/2604.12374). April 2026.
+
+[^glm52]: Z.ai. [GLM-5.2 open-weight release](https://huggingface.co/zai-org/GLM-5.2). June 2026.
+
+[^musespark]: Meta Superintelligence Labs. [Muse Spark Open](https://huggingface.co/meta-models/Muse-Spark-Open-816B-A42B). October 2026.
+
+[^mistrallarge4]: Mistral AI. [Mistral Large 4](https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B). October 2026.
+
+[^fable52]: Anthropic. Claude Fable 5.2 release, November 2026.
+
+[^gemini4carbon]: Google DeepMind. Gemini 4 Carbon release, November 2026.
+
+[^qwen4]: Qwen Team. [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (December 2026) and Qwen4-Max API launch (November 2026).
+
+[^hy4flash]: Tencent. [Hy4 Flash](https://huggingface.co/tencent/Hy4-flash). November 2026.
+
+[^inkling2]: Thinking Machines Lab. [Inkling 2 Mini](https://thinkingmachines.ai/news/inkling-2-mini/). November 2026.
+
+[^glm54]: Z.ai. [GLM-5.4](https://z.ai/blog/glm-5.4). November 2026.
+
+[^amazonergo]: Amazon Frontier Model Research. [Introducing Amazon Ergo](https://www.aboutamazon.com/news/aws/introducing-amazon-ergo) and [Amazon-FMR/Ergo](https://huggingface.co/Amazon-FMR/Ergo). December 2026.
+
+[^gpt63astra]: OpenAI. GPT-6.3 Astra release, December 11, 2026.

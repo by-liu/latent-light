@@ -1,7 +1,7 @@
 ---
 title: DeepSeek-V3
 description: How expert routing, multi token prediction, and numerical engineering combine at large scale.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -17,7 +17,7 @@ DeepSeek-V3 scales the latent attention and sparse experts of [DeepSeek-V2](/arc
 - **Learn one more future token.** A sequential prediction module supplies an additional training objective while preserving causal conditioning. It can be discarded for ordinary inference.[^report]
 - **Make low precision training selective.** FP8 matrix operations use carefully chosen scaling and accumulation, rather than converting the entire training computation blindly to eight bits.[^report]
 
-Its research value is the connection between architectural ideas and executable systems constraints. The release provides inspectable weights and inference code, but its complete training infrastructure and data are not a turnkey reproduction.[^repo]
+Its main lesson is how tightly architectural choices and hardware constraints interlock at frontier scale. The public release opens the weights and reference inference paths for inspection, while the full training stack and data pipeline remain proprietary.[^repo]
 
 Study scope: original December 2024 report, relevant precision and routing appendices, original V3 configuration, official inference paths, and licenses. No checkpoint executed. Evidence checked October 10, 2026.
 
@@ -35,7 +35,7 @@ Representative checkpoint: **DeepSeek-V3**, the original post trained release, n
 
 ## Architecture and routing
 
-The released main model has 61 layers and a 7,168 wide residual stream. The first three FFNs are dense. Other layers run one shared expert and eight selected experts from 256, each with intermediate width 2,048. MLA uses 128 query heads, a 512 dimensional KV content latent, and a 64 dimensional positional key.[^config]
+V3 keeps the same core MLA-plus-MoE block from V2, widening the residual stream and expert pool while keeping the per-layer KV cache footprint just as compact. The released main model has 61 layers and a 7,168-wide residual stream, with three dense FFN warm-up layers at the bottom before sparse routing begins. The remaining 58 layers run one shared expert alongside eight routed experts selected from 256 (each of intermediate width 2,048), while MLA pairs 128 query heads with the same 512-dimensional KV content latent and 64-dimensional positional key.[^config]
 
 <FocusCanvas label="Inherited DeepSeek MLA and expert residual block with separate compressed content and position paths" size="figure">
 <SourceFigure id="figure-1" src="/figures/model-studies/deepseek-v3/report-architecture.png" alt="Inherited DeepSeek MLA and expert residual block with separate compressed content and position paths" minWidth={620}>
@@ -51,13 +51,13 @@ The released main model has 61 layers and a 7,168 wide residual stream. The firs
 
 [Figure 1](#figure-1) shows V3's block structure, inherited from V2, rather than a table of model dimensions. Its always active shared branch, selected routed branches, and latent attention path remain, while V3 changes their dimensions and routing control.[^report]
 
-For routing, let <MathExpression tex="s_i" /> be a sigmoid affinity score and <MathExpression tex="b_i" /> the balancing bias for expert <MathExpression tex="i" />. Selection and weighting deliberately use different values:[^report]
+Traditional MoE load-balancing losses push routing gradients against the language modeling objective: a strong balancing weight keeps GPUs evenly utilized but degrades model quality, while a weak weight risks routing collapse. V3 breaks that coupling by nudging **which** experts get picked with a dynamic per-expert bias <MathExpression tex="b_i" />, while still combining their outputs using the unmodified sigmoid affinities <MathExpression tex="s_{i,t}" />, as shown in [Equation (1)](#equation-1):[^report]
 
 <MathExpression display number="1" tex="\mathcal{E}_t=\operatorname{TopK}_i(s_{i,t}+b_i),\qquad g_{i,t}=\frac{s_{i,t}}{\sum_{j\in\mathcal{E}_t}s_{j,t}},\quad i\in\mathcal{E}_t" />
 
-An overloaded expert receives a lower bias; an underused expert receives a higher bias. This controller updates from load statistics rather than gradients from the main balancing loss. The selected outputs retain their original affinity based weights. Equation (1) shows normalization before the release code multiplies routed weights by its 2.5 scale factor. The bias changes selection, not that scale or the underlying affinities.[^code][^config] Calling this “no auxiliary losses anywhere” would be wrong: V3 retains a small sequence level term to prevent extreme imbalance within a sequence. Routing is also limited to four nodes per token.[^report]
+After each step, overloaded experts receive a slightly lower bias and underused experts receive a slightly higher one, driven directly by observed load statistics rather than auxiliary loss gradients. [Equation (1)](#equation-1) shows the normalized mixture weights before the release code multiplies routed outputs by its 2.5 scale factor; the bias shifts selection alone and leaves both the underlying affinities and that scale untouched.[^code][^config] V3 still retains a tiny sequence-level auxiliary loss to prevent extreme imbalance within individual sequences, and caps routing at four nodes per token to keep cross-node dispatch traffic bounded.[^report]
 
-The tradeoff is operational complexity. Balance depends on monitoring and update rules, placement, and dispatch. Lower active parameters do not remove all to all communication or the need to store expert weights. Unlike V2's capacity policy, the reported V3 training and inference do not drop expert assignments.[^report]
+The tradeoff is operational complexity: keeping experts balanced now depends on monitoring, bias update schedules, placement, and dispatch rather than a single loss term. Even with low active parameter counts, all-to-all communication and full expert weight storage remain real system costs. Unlike V2, however, the reported V3 training and inference runs never drop expert assignments.[^report]
 
 <FocusCanvas label="V3 routing splits affinity scores into biased selection and unbiased mixture weights, with batch loads updating the next selection bias" size="figure">
 <SourceFigure id="figure-2" src="/figures/model-studies/deepseek-v3/routing-controller.svg" alt="V3 routing splits affinity scores into biased selection and unbiased mixture weights, with batch loads updating the next selection bias" minWidth={650}>
@@ -78,7 +78,7 @@ The tradeoff is operational complexity. Balance depends on monitoring and update
 
 The bias update rate is 0.001 for the first 14.3T tokens, then zero for the final 500B. The retained sequence balancing coefficient is 0.0001. Node limited routing selects at most four nodes; the released gate computes group scores from the two largest biased scores, masks other groups, then selects the token's experts. This placement constraint does not turn the sigmoid affinities into probabilities over all experts.[^routing][^code]
 
-Importantly, Section 4.5.3 finds that a **batch level auxiliary loss** can match bias based balancing. Its 1B model validation losses are 2.258 with sequence balancing, 2.253 with the controller, and 2.253 with batch balancing. This supports the value of a more flexible batch constraint, not a claim that every auxiliary gradient is inherently harmful. Batch balance also does not guarantee balance for a smaller domain specific inference batch.[^balance]
+Importantly, Section 4.5.3 finds that a **batch-level auxiliary loss** matches bias-based balancing on small-scale validation loss (2.253 for both, versus 2.258 for sequence-level balancing on a 1B model). The deeper lesson is that relaxing load balance from individual sequences to full batches accounts for much of the gain, though batch-level balance during training still cannot guarantee even expert loads on a narrow, domain-specific inference batch.[^balance]
 
 </details>
 
@@ -96,19 +96,15 @@ Importantly, Section 4.5.3 finds that a **batch level auxiliary loss** can match
 </SourceFigure>
 </FocusCanvas>
 
-The report draws two possible extra depths in [Figure 3](#figure-3); the
-reported V3 run uses **one**. Follow the shifted input and target tokens: each
-extra depth extends its valid prefix before predicting a later token. This
-is sequential prediction, not parallel heads independently predicting every
-future token.[^report]
+The report draws two possible extra depths in [Figure 3](#figure-3), while the reported V3 run uses **one**. Rather than asking parallel output heads to guess several future tokens independently, each extra depth extends its valid causal prefix by one ground-truth token before predicting the next, preserving the sequential structure of language modeling.[^report]
 
-The extra module combines the preceding depth's hidden representation with the embedding of the next ground truth token, using normalization, concatenation, and a projection. A causal Transformer block then predicts the following token. Embeddings and the output head are shared with the main model.[^report]
+To do that, the MTP module normalizes and concatenates the preceding depth's hidden state with the embedding of the next ground-truth token, projects the pair back to model width, and runs a causal Transformer block that shares embeddings and the output head with the main model. Training then minimizes the main next-token loss plus a weighted extra-depth loss, as written in [Equation (2)](#equation-2):[^report]
 
 <MathExpression display number="2" tex="\mathcal{L}=\mathcal{L}_{\mathrm{next}}+\lambda\mathcal{L}_{\mathrm{extra}}" />
 
-Equation (2) is the one extra depth case used by V3. The additional teacher forced token belongs only to the extra target's valid prefix, not to the main next token predictor. The authors interpret denser supervision and future planning as motivations; benchmark ablations provide the evidence, rather than those interpretations proving the benefit.[^report]
+[Equation (2)](#equation-2) captures the single extra depth used in V3, where the extra teacher-forced token is visible only to the secondary predictor and never leaks into the main next-token loss. The authors motivate MTP as denser supervision that encourages better planning in hidden representations; the matched benchmark ablations below provide the empirical evidence for that gain.[^report]
 
-At inference the main model works without MTP. A supporting backend may instead use the module as a speculative proposer and verify its proposals. Section 5.4.3 reports 85–90% second token acceptance and approximately 1.8 times tokens per second in its deployment experiment, without a complete hardware and workload protocol for that figure. These are backend results, not a guarantee that ordinary Transformers generation automatically invokes MTP.[^mtp][^repo]
+At inference, the main model runs cleanly without MTP. An inference engine wired for speculative decoding can instead use the MTP module to draft a second token and verify it in parallel: Section 5.4.3 reports 85–90% second-token acceptance and roughly 1.8 times tokens per second in deployment testing (without publishing the full hardware and workload protocol), though standard autoregressive loops discard the module unless explicitly configured to use it.[^mtp][^repo]
 
 ## Training precision and systems
 
@@ -122,7 +118,7 @@ FP8 is used selectively for linear matrix operations in forward, activation grad
 | Sensitive network operations | Embeddings, output head, gates, normalization and attention remain higher precision. |
 | Optimizer state | FP32 master parameters and gradients; BF16 first and second Adam moments. |
 
-These choices come from Section 3.3, not the checkpoint's storage tag. Appendix B reports less than 0.25% relative loss differences versus BF16 for approximately 16B and 230B internal models. Quantizing activation gradients with a coarser block scheme instead diverged in a separate 16B, 300B token experiment. Low precision success is conditional on those protection paths.[^precision]
+These numerical choices come from Section 3.3 of the training design rather than the checkpoint's storage format. Appendix B reports less than 0.25% relative loss difference against BF16 on roughly 16B and 230B internal models, whereas quantizing activation gradients with a coarser block scheme diverged on a 16B, 300B-token run. Stable FP8 training depends directly on those fine-grained scales, frequent FP32 promotions, and higher-precision guardrails.[^precision]
 
 DualPipe feeds microbatches from both pipeline ends and overlaps attention, expert dispatch, expert computation, combination, and forward/backward work. The reported setup uses 16 way pipeline and 64 way expert parallelism with ZeRO-1, without tensor parallelism for training. Reduced bubbles trade against retaining two parameter copies. Those training choices differ from the tensor parallel inference layouts below and are not all present in the lightweight release.[^systems][^repo]
 
@@ -133,7 +129,7 @@ Pretraining uses a 128K BBPE vocabulary and fills in the middle on 10% of the da
 
 SFT trains for two epochs. Reasoning examples include outputs shaped using an internal R1 model and expert generators; nonreasoning examples include V2.5 generations checked by humans. GRPO then uses rule based verification where possible and model based rewards for less directly verifiable responses.[^report]
 
-The often cited financial number is an estimate using a stipulated two dollars per H800 hour. It covers the reported official training run, not the cost of inventing the method, collecting data, failed experiments, hardware acquisition, or all staffing. Accelerator hours, FLOPs, and total project cost are different quantities.[^report]
+The often-cited dollar estimate prices those GPU hours at a stipulated two dollars per H800 hour. That calculation covers only the reported official training run and excludes research iterations, data preparation, failed experiments, hardware acquisition, and staffing.[^report]
 
 </details>
 
@@ -150,9 +146,9 @@ The report separates prompt processing from generation in its production deploym
 
 These are system configurations for the authors’ workloads, **not minimum hardware requirements to load the weights**. Batch composition, expert replication, shared expert placement and attention cache traffic affect achieved throughput.[^systems]
 
-Targeted ablations are more informative than the headline final scores. Table 4 tests MTP on internal 15.7B and 228.7B models while retaining the same data and other architecture, and discards MTP for inference. Table 5 tests bias based routing on 15.7B and 228.7B models. Large model HumanEval improves from 40.2 to 46.3 under that comparison, but MMLU falls from 68.3 to 67.2. “Better on most tested tasks” is not “uniformly better.”[^report]
+Targeted ablations isolate architectural contributions far better than headline post-trained scores. Table 4 evaluates MTP on internal 15.7B and 228.7B models with identical data and architecture (discarding MTP at inference), while Table 5 tests bias-based routing at the same scales. Under that comparison, large-model HumanEval climbs from 40.2 to 46.3 while MMLU dips slightly from 68.3 to 67.2, showing that even strong routing gains are rarely uniform across every benchmark.[^report]
 
-Post trained scores also include data curation, distillation, and alignment. They do not isolate routing, FP8, or MLA. The final comparisons have benchmark specific prompts and budgets in Section 5.3, rather than one universal sampling setup.[^report]
+Final post-trained scores bundle data curation, distillation, and alignment together, using benchmark-specific prompts and budgets in Section 5.3, so they reflect the full training pipeline rather than routing, FP8, or MLA in isolation.[^report]
 
 ## Limits and lessons
 

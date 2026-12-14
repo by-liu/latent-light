@@ -1,7 +1,7 @@
 ---
 title: "GLM-4.5"
 description: "Sparse experts, specialist distillation, hybrid reasoning and tool-aware reinforcement learning."
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -19,11 +19,13 @@ Study scope: original August 2025 report and GLM-4.5 BF16 artifact, with GLM-4.5
 ## Highlights
 
 - **Sparse computation, substantial stored capacity.** The report labels the main model 355B total / 32B active and Air 106B / 12B active, using its stated counting convention.[^report]
-- **Unify capabilities after specialization.** Reasoning, agentic and general-chat specialists are training-stage policies, not the network's routed FFN experts.[^report]
+- **Unify capabilities after specialization.** Reasoning, agentic and general-chat specialists are training-stage policies, distinct from the network's routed FFN experts.[^report]
 - **Long reasoning needs a compatible training budget.** A small-model ablation favors starting RL at a full 64K response budget rather than gradually raising it after 64K SFT.[^report]
-- **Tool rollouts are irregular workloads.** The Slime system supports synchronous colocated and asynchronous disaggregated modes; the report does not claim every training stage is asynchronous.[^report]
+- **Tool rollouts are irregular workloads.** The Slime system supports both synchronous colocated and asynchronous disaggregated modes, letting reasoning RL run synchronously while long-tail agent rollouts run asynchronously.[^report]
 
 ## Model in numbers
+
+GLM-4.5 scales capacity through fine-grained sparsity: only 8 of 160 routed experts (plus one shared expert) fire per token, keeping active compute near 32B while storing 355B parameters in a deeper, narrower trunk.
 
 | Dimension | GLM-4.5 | GLM-4.5-Air |
 | --- | --- | --- |
@@ -34,13 +36,13 @@ Study scope: original August 2025 report and GLM-4.5 BF16 artifact, with GLM-4.5
 | Experts per MoE block | 160 routed, select 8, plus 1 shared | 128 routed, select 8, plus 1 shared |
 | Context extension | 4K pretraining → 32K mid-training → 128K mid-training | Same disclosed staged recipe |
 
-These are report Table 1 / Appendix A conventions, corroborated for the main model by its artifact. Parameter totals **include MTP but exclude embeddings and output layer**. Hugging Face metadata counts approximately 358.34B stored main-model parameters under a broader tensor scope; that is not a competing claim about active compute.[^report][^config][^card]
+These parameter totals follow Table 1 and Appendix A (including MTP weights while excluding embeddings and the output head). Hugging Face metadata counts roughly 358.34B stored tensors in total for the main checkpoint when embeddings and output projections are included.[^report][^config][^card]
 
-The reported approximately **23T processed training tokens** are repeated exposure, not unique source content. A complete accelerator-hour, FLOP or financial cost total is undisclosed. SFT is described as millions of distilled examples, but a full count of final RL trajectories and tool interactions is not supplied.[^report]
+The roughly **23T processed training tokens** measure total token exposure with repetition rather than unique source text. Complete accelerator hours, FLOPs and financial cost are undisclosed; SFT uses millions of distilled examples, while total RL trajectories and tool calls are not reported.[^report]
 
 ## Architecture: routing without confusing the routers
 
-Compared with contemporaneous DeepSeek-V3 and Kimi K2, the report chooses a deeper, narrower network. Its attention remains **GQA**, not MLA: it caches eight KV heads for 96 query heads. The 128-wide query projection is larger than the residual stream; head width is explicit, not assumed to equal residual width divided by head count.[^report][^config][^code]
+Compared with contemporaneous DeepSeek-V3 and Kimi K2, GLM-4.5 opts for a deeper, narrower trunk while keeping **GQA** (8 KV heads for 96 query heads) instead of MLA. Setting head width explicitly to 128 makes the 96-head query projection wider than the 5,120 residual stream, expanding attention expressivity without widening the rest of the block. [Figure 1](#figure-1) separates this per-token FFN routing from the post-training specialist policies.[^report][^config][^code]
 
 <FocusCanvas label="Token routing is not training-stage specialization" size="diagram">
 <ModelFlow id="figure-1" title="Token routing is not training-stage specialization" lanesJson='[{"label":"One network block","steps":[{"label":"Residual stream","detail":"5,120 dimensions"},{"label":"Causal GQA","detail":"96 Q / 8 KV; partial RoPE"},{"label":"FFN router","detail":"Select 8 of 160 experts","accent":true},{"label":"Combine outputs","detail":"Selected experts + 1 shared expert"}],"note":"The selected FFN experts run inside this network; they are not independent reasoning or agent models."},{"label":"Post-training policies","steps":[{"label":"Capability specialists","detail":"Reasoning, agentic, general chat"},{"label":"Distilled SFT data","detail":"Mix validated specialist responses"},{"label":"One generalist","detail":"Hybrid thinking / non-thinking"},{"label":"Unified RL","detail":"Refine general response quality"}],"note":"These are full training-stage policies, distinct from per-token expert routing."}]'>
@@ -48,11 +50,11 @@ Compared with contemporaneous DeepSeek-V3 and Kimi K2, the report chooses a deep
 </ModelFlow>
 </FocusCanvas>
 
-The released router computes sigmoid scores. It uses an expert-specific correction bias to choose the top eight, but computes their output weights from the original scores and normalizes those selected weights. The shared expert contributes separately. **Selection bias and contribution weights are not the same quantity.**[^code]
+The released router computes sigmoid scores, adds an expert-specific correction bias when picking the top eight experts, and then normalizes the original unbiased scores to weight their outputs alongside the shared expert. Keeping selection bias separate from output weights balances load without distorting expert contributions.[^code]
 
-The “loss-free balance” label means balancing through router-bias adjustment; it does not mean there is no auxiliary term anywhere. The report uses bias updates during the first 15T tokens, then disables them, while retaining a sequence-level balancing loss with coefficient 0.0001.[^report]
+That router-bias adjustment (“loss-free balance”) runs during the first 15T tokens before turning off, while a small sequence-level balancing loss (coefficient 0.0001) remains active throughout.[^report]
 
-Muon updates selected matrix parameters, with separate treatment for embeddings, biases and normalization. The report uses five Newton–Schulz iterations and a cosine learning-rate schedule. These details make the optimizer part of the recipe, not an interchangeable label applied to every parameter.[^report]
+For optimization, Muon updates selected 2D weight matrices with five Newton–Schulz iterations on a cosine learning-rate schedule, while embeddings, biases and normalization layers use standard updates.[^report]
 
 ## Base training and mid-training
 
@@ -68,21 +70,21 @@ Muon updates selected matrix parameters, with separate treatment for embeddings,
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 2](#figure-2) makes the stage units clear: 15T general tokens, 7T code/reasoning tokens, two 500B mid-training stages and a final 100B stage. The diagram totals approximately 23.1T while the report summarizes approximately 23T; rounded stage labels should not be treated as an exact unique-data ledger.[^report]
+[Figure 2](#figure-2) lays out the staged curriculum: 15T general tokens and 7T code/reasoning tokens at 4K, two 500B mid-training stages at 32K, and a 100B long-context agent stage at 128K (summing to roughly 23.1T in rounded stage labels, summarized as ~23T in the text).[^report]
 
-Early training uses random truncation. Mid-training instead favors best-fit packing that preserves full repository files and reasoning examples. Repository-level code exposure and context extension change what the model sees together, not merely the maximum value permitted by a serving config.[^report]
+Early training uses random truncation, whereas mid-training switches to best-fit packing so full repository files and multi-step reasoning traces stay intact in context. Exposing the model to whole repositories during context extension teaches cross-file coherence rather than merely raising the positional limit.[^report]
 
-The model also trains one **multi-token prediction** layer. Its loss coefficient is 0.3 during the first 15T tokens and 0.1 afterward. This teaches additional future-token prediction during training and can support speculative decoding. Inference still needs target verification and a compatible backend; one MTP layer does not guarantee one extra accepted token at every step.[^report]
+A single **multi-token prediction** (MTP) layer trains alongside the main head with loss weight 0.3 for the first 15T tokens and 0.1 afterward. Beyond providing denser training supervision, that MTP head can draft extra tokens for speculative decoding on compatible serving backends, subject to standard target verification.[^report]
 
 ## Post-training: build specialists, then a generalist
 
-Stage one trains reasoning, agentic and general-chat policies through task-appropriate supervised cold starts and RL. Stage two distills their responses into a mixed supervised dataset for one generalist, followed by general RL. Thinking/non-thinking mode is an output and prompting contract, not a second FFN pathway.[^report]
+Stage one trains dedicated reasoning, agentic and general-chat specialists via task-specific SFT cold starts and RL. Stage two distills their validated outputs into a single generalist SFT dataset, followed by general RL. Thinking and non-thinking modes share the exact same weights and FFN routing, controlled by prompt and output formatting.[^report]
 
 ### Reasoning rewards and curricula
 
-Reasoning RL uses a GRPO-based method without a KL penalty in the described experiments. Verifiable math/code outcomes supply important rewards. Difficulty is estimated through repeated samples, selecting learnable problems rather than only trivial questions or failures that never produce a positive example.[^report]
+Reasoning RL uses a GRPO-based objective without a KL penalty, anchored by verifiable math and code outcomes. Repeated sampling estimates problem difficulty so training concentrates on prompts with mixed pass/fail outcomes where group advantages carry real signal.[^report]
 
-The report investigates a medium-hard stage and a later very-hard stage, where some questions fail eight samples but succeed among 512. That changes sampling effort as well as question distribution, so difficulty and compute are not cleanly separable causal factors.[^report]
+The curriculum moves from a medium-hard stage to a very-hard stage containing problems that fail all 8 initial samples yet pass within 512 samples. Because harder prompts also receive far more rollout compute, gains in the second stage reflect both question difficulty and sampling effort.[^report]
 
 <FocusCanvas label="AIME24 accuracy training curves compare a single 64K RL response budget with progressive 16K to 64K training; the single-stage run ends at 83.4 versus 80.6." size="figure">
 <SourceFigure id="figure-3" src="/figures/model-studies/glm-4-5/report-rl-length.png" alt="AIME24 accuracy training curves compare a single 64K RL response budget with progressive 16K to 64K training; the single-stage run ends at 83.4 versus 80.6." minWidth={720}>
@@ -96,15 +98,15 @@ The report investigates a medium-hard stage and a later very-hard stage, where s
 </SourceFigure>
 </FocusCanvas>
 
-The experiment in [Figure 3](#figure-3) begins from a model already SFT-trained for 64K reasoning. Its single-stage 64K RL run reaches 83.4 AIME24 AVG@32 versus 80.6 for progressive 16K/32K/48K/64K budgets. This is an **experimental smaller model**, not a direct final-355B ablation. It supports keeping rollout budgets compatible with learned reasoning, not rejecting every curriculum.[^report]
+The experiment in [Figure 3](#figure-3) starts from an **experimental smaller model** already SFT-trained for 64K reasoning (rather than a 355B ablation). Keeping the full 64K RL budget from the start reaches 83.4 AIME24 AVG@32 versus 80.6 for progressive 16K/32K/48K/64K stages, suggesting that truncating early RL rollouts can penalize long chains the model already learned during SFT.[^report]
 
-For code reasoning RL, the authors favor token-weighted averaging over sequence-mean averaging in their convergence experiment. That changes how long responses contribute to the loss. The later GLM-V report favors per-sample averaging in its multimodal setting; neither observation proves a universally best normalization.[^report][^vlm]
+For code reasoning RL, the authors prefer token-weighted loss averaging over sequence-mean averaging so long solutions keep consistent per-token gradient weight. By contrast, the GLM-V multimodal report prefers per-sample averaging in its setting, showing how loss normalization depends on the task distribution.[^report][^vlm]
 
 ### Agentic and general RL
 
-Agent RL includes interactions with tools and environments, group-based rewards, and format penalties. Tool observations serve as context but are excluded from the policy's training-token loss. A reward may be a verifier, an environment outcome or an assessed trajectory; these are not all one generic LLM judge.[^report]
+Agent RL runs multi-turn tool and environment interactions with group-based rewards and format penalties, keeping tool observations in context while masking them from the policy loss. Depending on the task, rewards come from deterministic verifiers, environment outcomes or trajectory judges.[^report]
 
-General RL combines rule, human and AI assessments. Its holistic reward taxonomy covers 7 broad categories, 33 dimensions and 139 attributes. Targeted sampling addresses rare failures such as inappropriate language mixing, repetitive loops and anomalous long answers. Iterative SFT also distills improved RL responses back into a stronger starting policy.[^report]
+General RL combines rule, human and AI assessments across a taxonomy of 7 broad categories, 33 dimensions and 139 attributes. Targeted sampling addresses rare failure modes such as unwanted language mixing, repetitive loops and runaway response length, while iterative SFT distills improved RL outputs back into a stronger starting checkpoint.[^report]
 
 ## The learning system behind tool rollouts
 
@@ -120,24 +122,24 @@ General RL combines rule, human and AI assessments. Its holistic reward taxonomy
 </SourceFigure>
 </FocusCanvas>
 
-Slime combines Megatron-based training with SGLang inference. Reasoning/general RL can colocate and synchronize resources; irregular agent trajectories can use disaggregated asynchronous services. Weight refresh reconnects the learner to the actors in [Figure 4](#figure-4). “Async” is a scheduling choice with policy-lag implications, not a different source of truth for reward.[^report]
+Slime pairs Megatron-based training with SGLang inference ([Figure 4](#figure-4)). Uniform reasoning and general RL can run colocated and synchronously, while irregular agent trajectories run on disaggregated asynchronous rollout servers that periodically refresh weights from the learner, trading bounded policy lag for much higher GPU utilization.[^report]
 
-The disclosed stack trains in BF16 and can generate rollouts with online blockwise FP8 weight quantization. Train/inference precision can therefore differ. This report does not disclose every probability-correction detail used in later GLM-5; importing those later formulas as the original 4.5 algorithm would be unsupported.[^report]
+The disclosed stack trains in BF16 and can generate rollouts with online blockwise FP8 weight quantization. Because training and inference precision can diverge, later GLM-5 documents explicit probability-mismatch corrections that are not detailed in this 4.5 report.[^report]
 
 ## Evidence and comparison limits
 
 | Reported main-model result | Protocol boundary |
 | --- | --- |
-| AIME24: 91.0 | Average over 32 samples, not one deterministic attempt.[^report] |
+| AIME24: 91.0 | Average over 32 samples.[^report] |
 | GPQA Diamond: 79.1 | Average over 8 samples under the report's reasoning evaluation.[^report] |
 | SWE-bench Verified: 64.2 | OpenHands 0.34.0, 100 iterations, 128K history handling and an agent harness.[^report] |
 | Terminal-Bench: 37.5 | Terminus framework and its task/runtime conditions.[^report] |
 
-The report's TAU evaluation also modifies the user-simulator protocol, which affects comparison to numbers produced by other wrappers. Its benchmark set and July 2025 peer snapshot are not a current ranking. The strongest evidence is the disclosed recipe plus targeted ablations; overall capability bars do not identify each component's causal contribution.[^report]
+The report's TAU evaluation also adjusts the user-simulator protocol, which affects direct comparisons against other wrappers, and its peer table reflects a July 2025 snapshot. Overall scores show end-to-end capability under each harness without isolating individual recipe components.[^report]
 
 ## Limits and practical lessons
 
-Full data manifests, training compute and all RL trajectories are unavailable; no independent replication is claimed here. Active parameters are not the model's stored weight memory, and GQA reduces cache payload without eliminating attention cost. The BF16 model card labels weights MIT; the inspected official repository code license is Apache 2.0. These are separate scopes.[^card][^license]
+Full data manifests, training compute and total RL trajectories remain undisclosed. In serving, active parameters (32B) govern per-token FLOPs while all 355B+ stored weights still occupy memory, and GQA shrinks the KV cache without removing quadratic prefill attention cost. The BF16 weights carry an MIT label on the model card, while the official code repository uses Apache 2.0.[^card][^license]
 
 The transferable lesson is to align **representation, task mixture, rollout budget and verifier quality**. A capable generalist can come from carefully combining specialists, not pretending one stage is best at everything. Continue to [GLM-4.1V and GLM-4.5V](/architectures/models/glm-4-v/) for multimodal reward construction, or [GLM-5](/architectures/models/glm-5/) for later sparse attention and explicit asynchronous-policy correction.
 

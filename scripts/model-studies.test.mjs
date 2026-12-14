@@ -8,14 +8,15 @@ import {modelResourcesAsMarkdown} from '../plugins/model-resources.mjs';
 import ts from 'typescript';
 
 const studies = [
-  'gpt-2', 'bert', 't5', 'llama', 'llama-3', 'mistral-7b', 'mixtral',
-  'deepseek-v2', 'deepseek-v3', 'deepseek-r1', 'qwen3', 'glm-5',
+  'gpt-2', 'bert', 't5', 'llama', 'llama-3', 'mistral-7b', 'mixtral', 'mistral-large-4',
+  'deepseek-v2', 'deepseek-v3', 'deepseek-r1', 'qwen3', 'qwen4', 'glm-5', 'glm-5-4',
   'kimi-k2', 'kimi-k3', 'deepseek-v4', 'deepseek-v4-1-flash',
-  'mamba', 'kimi-linear', 'clip', 'blip-2', 'llava', 'qwen2-vl',
+  'mamba', 'mamba-3', 'kimi-linear', 'clip', 'blip-2', 'llava', 'qwen2-vl',
   'qwen3-vl', 'gemma-3', 'internvl-3',
   'gpt-oss', 'qwen2-5', 'qwen2-5-vl', 'qwen2-5-1m', 'qwen3-8-flash-next',
   'glm', 'glm-4', 'glm-4-5', 'glm-4-v', 'gemma', 'gemma-2', 'gemma-4',
   'minimax-01', 'minimax-m1', 'minimax-m2', 'minimax-m3',
+  'inkling-2', 'hy4-flash', 'muse-spark', 'amazon-ergo', 'nemotron-3-5',
 ];
 
 for (const slug of studies) {
@@ -101,12 +102,14 @@ test('Model Deep Dives groups related generations by family and keeps single stu
   const items = property(group, 'items');
   assert.ok(items && ts.isArrayLiteralExpression(items));
   const families = {
-    GPT:['gpt-2','gpt-oss'], GLM:['glm','glm-4','glm-4-5','glm-4-v','glm-5'],
+    GPT:['gpt-2','gpt-oss'], GLM:['glm','glm-4','glm-4-5','glm-4-v','glm-5','glm-5-4'],
     Gemma:['gemma','gemma-2','gemma-3','gemma-4'],
     MiniMax:['minimax-01','minimax-m1','minimax-m2','minimax-m3'],
-    Llama:['llama','llama-3'], Mistral:['mistral-7b','mixtral'],
+    Llama:['llama','llama-3'], Mistral:['mistral-7b','mixtral','mistral-large-4'],
     DeepSeek:['deepseek-v2','deepseek-v3','deepseek-r1','deepseek-v4','deepseek-v4-1-flash'],
-    Qwen:['qwen2-5','qwen2-5-1m','qwen3','qwen3-8-flash-next','qwen2-vl','qwen2-5-vl','qwen3-vl'], Kimi:['kimi-k2','kimi-k3','kimi-linear'],
+    Qwen:['qwen2-5','qwen2-5-1m','qwen3','qwen3-8-flash-next','qwen4','qwen2-vl','qwen2-5-vl','qwen3-vl'],
+    Kimi:['kimi-k2','kimi-k3','kimi-linear'],
+    Mamba:['mamba','mamba-3'],
   };
   const links = items.elements.flatMap(item => {
     assert.ok(ts.isObjectLiteralExpression(item));

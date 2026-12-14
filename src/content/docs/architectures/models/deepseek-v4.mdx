@@ -1,7 +1,7 @@
 ---
 title: DeepSeek-V4
 description: Understand sequence compression, hybrid attention, constrained residual mixing and the real memory boundaries of DeepSeek-V4.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -34,7 +34,7 @@ Representative checkpoint: **DeepSeek-V4-Flash**, the original text-only preview
 
 ## Architecture
 
-Token IDs become embeddings of width 4,096. Flash has 43 Transformer blocks, each with attention and an expert FFN. The first two use only sliding-window attention; later blocks alternate compressed sparse and heavily compressed attention. Each expert layer has one shared expert and selects six of 256 routed experts. The first three use hash routing rather than the later learned router.[^report][^config]
+DeepSeek-V4 organizes its layers by how far back each block needs to look: the bottom layers focus purely on local phrasing, while deeper layers alternate between selective medium-resolution history and coarse global summaries. In Flash, token IDs enter a 4,096-wide embedding stream that flows through 43 Transformer blocks, each pairing attention with an expert FFN. The first two blocks use sliding-window attention alone, and the remaining 41 alternate between Compressed Sparse Attention (CSA) and Heavily Compressed Attention (HCA). Every FFN combines one always-on shared expert with six routed experts chosen from 256, with the first three layers using lightweight token-ID hash routing before later layers switch to a learned router.[^report][^config]
 
 <FocusCanvas size="diagram" label="DeepSeek-V4 block with pre-block, post-block and residual mixing around attention and MoE; the output head also feeds MTP.">
   <SourceFigure id="figure-1" src="/figures/model-studies/deepseek-v4/architecture.png" alt="DeepSeek-V4 block with pre-block, post-block and residual mixing around attention and MoE; the output head also feeds MTP." narrow>
@@ -47,21 +47,15 @@ Token IDs become embeddings of width 4,096. Flash has 43 Transformer blocks, eac
   </SourceFigure>
 </FocusCanvas>
 
-Read Figure 1 from the bottom: embeddings enter the residual streams, attention and MoE each update them through mixing, and the top head predicts tokens. The diagram separates the main language loss from the auxiliary MTP loss.
-
-The head emits next-token logits. A separate multi-token prediction branch has depth one. It supplies an additional training objective; it does not make the main language model bidirectional.[^report][^config]
-
-
+Read [Figure 1](#figure-1) from the bottom: embeddings enter the four residual streams, attention and MoE each update those streams through learned mixing weights, and the top head predicts tokens. Alongside the main next-token logits, a depth-1 multi-token prediction (MTP) branch supplies an extra causal training objective.[^report][^config]
 
 ## What changed from V3
 
-[DeepSeek-V3](/architectures/models/deepseek-v3/) compresses each token's attention content into a latent representation. V4 also compresses **along the sequence**: multiple past tokens contribute to one history entry. It changes the attention operator and the information retained, rather than merely implementing the same dense attention more efficiently.[^report]
-
-This is a deliberate tradeoff. Long agent traces need affordable memory, but exact details can be lost in pooling or missed by sparse selection. The local window preserves recent fine detail; alternating global mechanisms offers different views of older evidence. None is a guarantee of perfect recall.[^report]
+[DeepSeek-V3](/architectures/models/deepseek-v3/) compresses each token's attention state along the channel dimension into a compact latent vector. V4 goes a step further and compresses **along the sequence**, pooling multiple past tokens into a single history entry. Because pooling changes the representation that attention actually reads, V4 trades exact dense recall for long-context affordability: a crisp local window preserves recent detail while alternating global mechanisms give broader views of older context, even though fine facts can occasionally be blurred by pooling or missed by sparse selection.[^report]
 
 ## CSA and HCA
 
-Compressed Sparse Attention, or CSA, forms a learned, channel-wise weighted summary of blocks of history. With ratio four, its two projection streams overlap neighboring blocks: each pooled entry uses eight source entries, while the number of stored entries falls by about four, not eight. A small indexer then selects relevant compressed positions for the current query.[^report][^code]
+Compressed Sparse Attention, or CSA, builds a learned, channel-wise weighted summary over blocks of history. With a compression ratio of four, its two projection streams overlap adjacent blocks so each pooled entry draws from eight source tokens while shrinking stored entries by roughly 4x. A lightweight indexer then scores those compressed entries and picks the most relevant positions for the current query.[^report][^code]
 
 <FocusCanvas size="diagram" label="CSA compresses history, scores compressed indexer keys, selects top-k entries and joins them with local window KV.">
   <SourceFigure id="figure-2" src="/figures/model-studies/deepseek-v4/compressed-sparse-attention.png" alt="CSA compresses history, scores compressed indexer keys, selects top-k entries and joins them with local window KV." minWidth={680}>
@@ -74,9 +68,9 @@ Compressed Sparse Attention, or CSA, forms a learned, channel-wise weighted summ
   </SourceFigure>
 </FocusCanvas>
 
-In Figure 2, follow the yellow history entries through the two compressor paths. The indexer chooses what the main attention reads; the local KV path bypasses compression. These are distinct compression and selection operations.
+In [Figure 2](#figure-2), follow the yellow history entries through the two compressor paths: the indexer selects which compressed entries main attention reads, while the local KV branch bypasses compression to keep recent tokens sharp.
 
-Heavily Compressed Attention, or HCA, pools nonoverlapping groups of 128 and reads all causally eligible compressed entries. Its attention is dense over this much shorter representation. It does not select the top 128 tokens, and its compression ratio is not an attention window.[^report][^code]
+Heavily Compressed Attention, or HCA, takes sequence compression much further by pooling nonoverlapping groups of 128 tokens. Because that 128-to-1 ratio already shrinks the history dramatically, HCA drops the top-k indexer entirely and attends densely over every causally eligible coarse summary.[^report][^code]
 
 <FocusCanvas size="diagram" label="HCA combines heavily compressed history with local window KV and reads both directly, without a top-k indexer.">
   <SourceFigure id="figure-3" src="/figures/model-studies/deepseek-v4/heavily-compressed-attention.png" alt="HCA combines heavily compressed history with local window KV and reads both directly, without a top-k indexer." minWidth={540}>
@@ -89,17 +83,17 @@ Heavily Compressed Attention, or HCA, pools nonoverlapping groups of 128 and rea
   </SourceFigure>
 </FocusCanvas>
 
-Figure 3 removes the indexer rather than hiding it inside the compressor. HCA reads every eligible coarse entry; the local branch still preserves recent detail.
+[Figure 3](#figure-3) omits the indexer altogether: HCA reads every eligible coarse entry directly while relying on the same local branch for recent detail.
 
-For an illustrative history length `T`, the Flash budgets are approximately:
+To see how much global state accumulates over a prompt of length <MathExpression tex="T" />, divide the history by each mechanism's compression ratio, giving the entry counts in [Equation (1)](#equation-1):
 
 <MathExpression display number="1" tex="N_{\mathrm{CSA}}\approx\lfloor T/4\rfloor,\qquad N_{\mathrm{HCA}}\approx\lfloor T/128\rfloor" />
 
-Equation (1) counts global entries, not bytes or all state. CSA core attention reads at most 512 selected global entries plus the local window; HCA reads its eligible compressed history plus that window. CSA's indexer still searches the compressed past. Compression therefore does not make every part of computation or memory constant in context length.[^report]
+[Equation (1)](#equation-1) tracks compressed global entries rather than total bytes or local window state. CSA's core attention reads at most 512 selected global entries plus the local window, while its indexer still scans the compressed past and HCA attends across all eligible coarse entries, so both cache size and indexing work still grow with context length.[^report]
 
-Only completed preceding blocks are visible to a query. Its own incomplete block cannot be read as a future-inclusive summary. The local branch supplies nearby tokens, including evidence within that block. The released compressor keeps unfinished values and pooling scores until a block can be emitted.[^report][^code]
+Causality adds one practical wrinkle: a query can only read **completed** preceding blocks, never an unfinished block that would leak future tokens. The local sliding window covers nearby tokens inside the current block, while the compressor buffers unfinished values and pooling scores until the next block closes.[^report][^code]
 
-Both mechanisms use one shared KV representation across query heads. The same entry acts as key and value, with partial rotary position information and an inverse rotation on attention output. This is not simply V3's latent cache under a new name.[^report]
+Both CSA and HCA share a single KV representation across all query heads, using the same vector as both key and value with partial rotary position embeddings and an inverse rotation on the attention output. That design departs meaningfully from V3's latent-attention cache.[^report]
 
 <details>
 <summary>Inside core attention: normalization, sinks and output projection</summary>
@@ -108,26 +102,26 @@ The main queries and compressed KV receive head-wise RMSNorm before attention.
 Partial RoPE rotates their last 64 channels; because a shared vector serves as
 both key and value, the output receives an inverse rotation to restore a
 relative-position interpretation. Low-rank query construction is shared by
-main attention and the indexer, but they still use different projections.[^report]
+main attention and the indexer, while each keeps its own projections.[^report]
 
-A learned **sink logit** adds mass to the attention denominator without a value
-contribution. Real evidence weights can therefore sum to less than one, allowing
-a head to attenuate an unhelpful read. This is not an extra remembered token.
+A learned **sink logit** adds mass to the attention denominator without adding a
+value vector, allowing real evidence weights to sum to less than one so a head
+can cleanly attenuate an unhelpful read without storing an extra token.
 Grouped output projection first compresses groups of head outputs, then projects
-their concatenation back to the residual width, reducing a large dense output
-matrix's cost.[^attention-details]
+their concatenation back to the residual width, trimming the cost of a large
+dense output matrix.[^attention-details]
 
 </details>
 
 ## mHC: richer residuals without uncontrolled mixing
 
-A normal residual adds a layer's output to one hidden vector. mHC keeps a matrix of residual streams `X`, mixes them to form the layer input, then distributes the layer output back across the streams:[^report]
+A standard Transformer funnels every layer's updates through a single hidden vector, which can bottleneck how much cross-layer information travels down a deep network. Manifold-Constrained Hyper-Connections (mHC) widen that highway into a small matrix of parallel residual streams <MathExpression tex="X_l" />: each block mixes the streams into one standard-width layer input via <MathExpression tex="A_l" />, distributes the layer output back via <MathExpression tex="C_l" />, and mixes the carried residual via <MathExpression tex="B_l" />, as written in [Equation (2)](#equation-2):[^report]
 
 <MathExpression display number="2" tex="X_{l+1}=B_lX_l+C_lF_l(A_lX_l)" />
 
-In Equation (2), Flash's `X` has shape `4 × 4096` per token. The internal attention or FFN still processes width 4,096; it is not automatically four times larger. `A` mixes the input streams, `C` distributes the new result, and `B` mixes the residual path.[^report][^code]
+In [Equation (2)](#equation-2), Flash's residual state <MathExpression tex="X_l" /> has shape `4 × 4096` per token, yet the inner attention and FFN sublayers still operate at width 4,096, giving four times the residual bandwidth without multiplying sublayer compute by four.[^report][^code]
 
-Unrestricted products of mixing matrices can amplify or suppress signals through a deep network. The report constrains `B` to a nonnegative, doubly stochastic matrix, with row and column sums one, using 20 Sinkhorn iterations as a practical approximation. This stabilizes the residual mapping itself; it does not prove that the whole nonlinear network is nonexpansive or immune to training instability.[^report][^config]
+If the residual mixing matrices <MathExpression tex="B_l" /> were unconstrained, multiplying them across 43 layers could easily explode or vanish signals. V4 therefore constrains <MathExpression tex="B_l" /> to be nonnegative and doubly stochastic (rows and columns each summing to one), approximated with 20 Sinkhorn iterations. That constraint keeps the linear residual path well-conditioned across depth, though the full nonlinear network can still face training-stability challenges elsewhere.[^report][^config]
 
 ## Training and post training
 
@@ -135,17 +129,12 @@ The corpus combines code, mathematics, web text, multilingual material and long 
 
 Flash warms up dense attention for its first 1T tokens, introduces sparse attention at 64K with indexer warmup, and later trains at 1M. The batch grows to 75.5M tokens. Muon updates most matrix parameters; AdamW remains for embeddings, the prediction head, normalization and selected non-matrix parameters. The report also describes anticipatory routing and SwiGLU clamping to address observed loss spikes.[^report]
 
-Post training first develops separate **domain specialist models** using SFT and GRPO. These specialists are teachers, not the routed FFN experts inside one MoE block. A unified student then learns from their output distributions on its own generated trajectories using full-vocabulary reverse-KL on-policy distillation. More than ten teachers contribute; no complete stage-wise data count is disclosed.[^report]
+Post-training first builds separate **domain specialist models** (full teacher checkpoints, distinct from the routed FFN experts inside an MoE block) via SFT and GRPO. A single unified student then learns from more than ten specialist teachers using full-vocabulary reverse-KL on-policy distillation over its own generated trajectories; exact stage-wise data counts remain undisclosed.[^report]
 
 <details>
-<summary>MoE routing is not unchanged from V3</summary>
+<summary>MoE routing changes from V3</summary>
 
-V4 changes routed-expert affinity from sigmoid to the square root of softplus.
-It retains routing-bias load balancing and a small sequence-level auxiliary
-loss, but removes V3's limit on routing target nodes. The earliest hash-routed
-layers select experts from token IDs rather than a learned contextual score;
-later layers use learned routing. These choices change dispatch and training
-behavior, not just the number of experts.[^routing-details]
+V4 replaces V3's sigmoid routing affinity with the square root of softplus, keeps bias-based load balancing and a small sequence-level auxiliary loss, and drops V3's cap on routing target nodes. Its first three MoE layers route deterministically from token IDs via hashing rather than learned contextual scores, simplifying early dispatch before learned routing takes over deeper in the network.[^routing-details]
 
 </details>
 
@@ -164,10 +153,10 @@ The cache has two lifetimes. Global compressed entries accumulate with history a
 </SourceFigure>
 </FocusCanvas>
 
-Figure 4 separates a request's bounded state from its accumulating global
+[Figure 4](#figure-4) separates a request's bounded working state from its accumulating global
 history. For Flash's ratios 4 and 128, one common layout unit spans 128 original
 positions: 32 CSA entries and one HCA entry per applicable layer. Those are
-**entry counts**, not equal-sized byte allocations. The cache manager and
+**entry counts** rather than equal-sized byte allocations, so the cache manager and
 sparse kernels must agree on alignment and prefix-hit boundaries.[^cache-details]
 
 The report explores full local-state caching, periodic checkpoints and no persisted local-state caching. Exact reconstruction in the last case can require replay proportional to layer count times window size. [V4.1-Flash](/architectures/models/deepseek-v4-1-flash/) later changes that tradeoff through approximate bounded replay.[^report]
@@ -186,7 +175,7 @@ The release states MIT for its repository and weights. Training data and a fully
 
 ## Evaluation under its actual conditions
 
-The report estimates Flash at about 10% of V3.2's single-token equivalent-FP8 inference FLOPs and 7% of its KV cache **at 1M context**. Pro has different ratios. These are architecture/system estimates under a stated precision accounting, not a measured tenfold end-to-end speedup across hardware, batches or short prompts.[^report]
+At **1M context**, the report estimates Flash at roughly 10% of V3.2's single-token equivalent-FP8 inference FLOPs and 7% of its KV cache (Pro carries different ratios). Those estimates reflect the architecture and precision accounting at extreme sequence length rather than a uniform tenfold wall-clock speedup on short prompts or arbitrary hardware.[^report]
 
 Its original Flash reasoning comparison makes test-time budget visible:[^report]
 
@@ -196,9 +185,9 @@ Its original Flash reasoning comparison makes test-time budget visible:[^report]
 | High | 87.4 | 29.4 |
 | Max | 88.1 | 34.8 |
 
-These are Table 7's author-reported preview results. The reasoning evaluation uses temperature 1.0 and context budgets of 8K, 128K and 384K for the three modes. Mode changes therefore include different inference budgets; this table does not isolate CSA, mHC or Muon. Later cards can report newer numbers and should not silently replace this experiment.[^report]
+These author-reported preview results from Table 7 run at temperature 1.0 with context budgets of 8K, 128K, and 384K across the three modes. Because each mode expands the inference budget alongside reasoning depth, this table shows the combined system behavior rather than isolating CSA, mHC, or Muon; later model cards report separate updates.[^report]
 
-The evidence supports a useful combination of long-context efficiency and reasoning capability. It does not isolate every architectural contribution, establish universal superiority or show that a million-position context preserves every detail. The authors explicitly acknowledge architectural complexity and incomplete understanding of their training-stability interventions.[^report]
+Taken together, the preview results show a compelling combination of million-token efficiency and reasoning strength, while leaving individual architectural contributions and fine-grained long-context recall open to further controlled testing. The authors also candidly note the added architectural complexity and incomplete theoretical understanding of their training-stability interventions.[^report]
 
 ## Lessons to carry forward
 

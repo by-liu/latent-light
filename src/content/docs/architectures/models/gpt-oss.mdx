@@ -1,7 +1,7 @@
 ---
 title: gpt-oss
 description: Open weight reasoning through sparse experts, mixed attention, MXFP4 and a structured agent interface.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -10,14 +10,14 @@ import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://arxiv.org/pdf/2508.10925v1" modelHref="https://huggingface.co/openai/gpt-oss-120b" modelName="openai/gpt-oss-120b" />
 
-gpt-oss makes a reasoning and tool use model available as downloadable weights, rather than only as a hosted service. Its interesting engineering question is how to combine substantial stored capacity with a smaller active computation and a practical deployment footprint.[^report]
+gpt-oss brings a reasoning and tool-use model out of hosted APIs and into downloadable weights. Its core engineering challenge is packing high stored capacity, long context, and adjustable reasoning into a footprint that remains practical to serve locally.[^report]
 
 ## Highlights
 
-- **Sparse capacity, compact active path.** The two models select four experts per token. The 120b release stores about 116.8B parameters but activates about 5.1B per token per forward pass.[^report]
-- **Memory efficiency is designed into the release.** Alternating local and full attention, GQA and MXFP4 expert weights address different parts of inference cost.[^report]
-- **Reasoning is an interface, not just more tokens.** Low, medium and high effort, Harmony channels and tool handoff delimiters form a structured model contract.[^report][^card]
-- **Useful disclosure, not a complete recipe.** The model card describes architecture, compute, evaluation and safety, but not a fully reproducible dataset or RL implementation.[^report]
+- **Sparse capacity, compact active path.** Both sizes activate four experts per token: 120b stores about 116.8B parameters while activating roughly 5.1B per forward pass.[^report]
+- **Memory efficiency built into the release.** Alternating local and full attention, GQA, and MXFP4-quantized experts target distinct parts of inference cost.[^report]
+- **Reasoning as an explicit interface.** Low, medium, and high reasoning effort, Harmony channels, and tool-handoff delimiters define a structured runtime contract.[^report][^card]
+- **Substantive card, partial training disclosure.** The model card details architecture, compute, evaluation, and safety while leaving the dataset and RL implementation undisclosed.[^report]
 
 Study scope: the August 2025 model card, public 120b configuration, model card and license. The linked document is a substantive **model card**, not a separately named technical report. Both sizes are covered; exact implementation dimensions below use 120b. Evidence checked October 10, 2026. No weights or inference code executed.
 
@@ -32,7 +32,7 @@ Study scope: the August 2025 model card, public 120b configuration, model card a
 | Pretraining data | Trillions of text tokens; exact count and mixture undisclosed | Same disclosure boundary |
 | Training compute | 2.1 million H100 hours | Almost ten times fewer; no exact number stated |
 
-Parameter counts and checkpoint sizes come from Table 1, not the rounded model names. Active counts include the output projection, but exclude input embeddings. Accelerator hours are not dollars or hardware independent FLOPs. The model card associates the compute with the training run without giving a stage by stage cost split.[^report]
+Table 1 supplies exact parameter counts and checkpoint sizes rather than rounded model names; active counts include the output projection and exclude input embeddings. Reported H100 hours reflect total training device time without a stage-by-stage breakdown or dollar cost.[^report]
 
 ## Architecture: three separate efficiency levers
 
@@ -42,31 +42,31 @@ Parameter counts and checkpoint sizes come from Table 1, not the rounded model n
 </ModelFlow>
 </FocusCanvas>
 
-Pre-normalization RMSNorm precedes attention and MoE. Attention projects the 2,880 dimensional residual stream into 64 query heads of width 64, with eight KV heads. The concatenated query width is therefore 4,096, **not** the residual width; the output projection maps it back. Each full layer attends to the causal prefix, while alternating local layers use a 128 token window.[^report][^config]
+As mapped in [Figure 1](#figure-1), gpt-oss splits inference savings across three independent axes: sparse MoE cuts per-token FFN compute, GQA plus alternating local attention trims KV cache growth, and 4-bit expert quantization shrinks resident weight memory. Each block applies pre-RMSNorm before attention and before MoE. Attention projects the 2,880-wide residual stream into 64 query heads of width 64 alongside 8 KV heads, expanding total query width to 4,096 before the output projection maps back to 2,880. Full causal layers alternate with local layers restricted to a 128-token window.[^report][^config]
 
-The router selects the four highest scoring experts and applies softmax only over those selected scores. The 120b network has 128 experts per MoE layer; 20b has 32. The card notes that its SwiGLU differs from the usual textbook form through clamping and a skip term within the activation. The reference code caps the gate above seven, clamps the linear branch to minus seven through seven, and computes the gated product with a plus one on the linear branch. Its sigmoid coefficient is 1.702. This is not another outer residual stream addition; ordinary SwiGLU is not checkpoint equivalent.[^report][^code]
+In the MoE sublayer, the router picks the top four experts (out of 128 per layer in 120b, or 32 in 20b) and applies softmax only over those four scores. Its SwiGLU variant adds stability bounds and an internal skip offset: the reference code caps the gate branch at 7, clamps the linear branch to <MathExpression tex="[-7, 7]" />, uses a sigmoid scale of 1.702, and adds 1 to the linear branch before gating. Because that `+ 1` sits inside the activation rather than on the outer residual stream, standard textbook SwiGLU is not checkpoint-compatible.[^report][^code]
 
-RoPE with YaRN extends full layer positions to 131,072. Each attention head also has a learned denominator bias: it provides an option to allocate probability mass to no value token. This is an attention sink mechanism, not an extra token whose value must be appended to the input.[^report][^config]
+RoPE extended with YaRN supports up to 131,072 positions on full-attention layers. Each attention head also learns a scalar denominator bias that lets softmax park unused probability mass without attending to any real token, acting as a built-in attention sink without appending a dummy input token.[^report][^config]
 
 ## Quantization and the real memory boundary
 
-Quantization is included in post training, and the official card states that the reported evaluations use the same MXFP4 format. MXFP4 stores expert weights at about 4.25 bits per parameter, including block scale overhead. Experts contain more than 90% of parameters, so quantizing this path greatly reduces the checkpoint footprint. The released configuration excludes attention, routers, embeddings and the output head from that quantization.[^report][^config]
+Post-training incorporates quantization directly, and the reported benchmarks run in the same MXFP4 format. MXFP4 stores expert weights at roughly 4.25 bits per parameter including block scale overhead. Because experts account for over 90% of total parameters, quantizing them shrinks the checkpoint dramatically while leaving attention, routers, embeddings, and the output head in higher precision.[^report][^config]
 
-OpenAI describes 120b fitting on an 80 GB GPU and 20b operating with as little as 16 GB memory. Those are deployment footprint claims, **not a guarantee of full context, arbitrary batch size or every backend**. KV cache, activations, runtime buffers and unsupported low precision kernels can change the requirement. Full attention layers still retain token growing history; local layers can use bounded history in a suitable implementation.[^report][^card]
+OpenAI notes that 120b fits on a single 80 GB GPU and 20b can run in 16 GB of memory. Treat those as baseline weight footprints: full-context KV caches, activations, runtime buffers, and backend kernel support all claim additional memory. Full-attention layers still grow their KV cache linearly with sequence length, whereas alternating local layers can bound theirs to 128 tokens in a compatible serving engine.[^report][^card]
 
 ## Training and what remains undisclosed
 
-Pretraining uses text only, with emphasis on STEM, coding and general knowledge. The knowledge cutoff is June 2024. Training uses H100 GPUs, PyTorch, expert optimized Triton kernels and FlashAttention. The exact corpus, token count, optimizer schedule and data mixture are not supplied.[^report]
+Pretraining uses text-only data emphasizing STEM, coding, and general knowledge up to a June 2024 cutoff, running on H100 GPUs with PyTorch, custom Triton MoE kernels, and FlashAttention. Exact corpus composition, token count, and optimizer schedules are undisclosed.[^report]
 
-Post training teaches chain of thought reasoning and tool use with RL techniques described as similar to OpenAI o3. The arXiv abstract also mentions distillation; the PDF body does not give a corresponding recipe.[^abstract] It does **not** identify GRPO, PPO or a complete reward recipe, so this study does not fill those gaps with a familiar algorithm. Reasoning levels are trained behaviors selected through the system prompt, rather than three different parameter checkpoints.[^report]
+Post-training develops chain-of-thought reasoning and tool use with reinforcement learning described as similar to OpenAI o3. While the arXiv abstract mentions distillation, the PDF body does not detail a distillation recipe, nor does it name GRPO, PPO, or a specific reward formulation.[^abstract] Low, medium, and high reasoning effort are learned behaviors controlled via the system prompt inside the same weights rather than separate checkpoints.[^report]
 
 ## Harmony: the agent boundary matters
 
-The o200k_harmony BPE vocabulary contains 201,088 tokens. Harmony distinguishes roles, message channels, recipients, turn endings and control handoffs. Analysis, final answers and tool invocations are separate structured messages, not arbitrary prose tags. The model learns the priority order system, developer, user, assistant and tool.[^report][^card]
+The `o200k_harmony` BPE tokenizer holds 201,088 tokens. The Harmony response format separates roles, channels, recipients, turn endings, and tool handoffs so analysis traces, final answers, and tool calls live in structured fields following the learned priority hierarchy: system, developer, user, assistant, and tool.[^report][^card]
 
-The model can emit a browser, Python or developer function request. **An external harness must execute it and return the tool observation.** Downloading weights does not grant network access or provide a secure sandbox. Remove reasoning from completed prior assistant turns, but preserve it while continuing an active tool interaction. Message end, completed assistant turn and tool handoff are distinct delimiters; treating all three as one end token breaks the loop.[^harmony] A generic chat template or incorrect handoff handling can break the trained behavior.[^report]
+When the model emits a browser, Python, or developer function call, **an external harness must execute it and return the tool observation**; the weights themselves provide neither network access nor sandboxing. Serving code must also strip reasoning traces from completed prior assistant turns while keeping them intact during an active tool loop, and preserve the distinction between message-end, completed-turn, and tool-handoff delimiters. Collapsing those tokens or using a generic chat template breaks the trained agent behavior.[^harmony][^report]
 
-Structured output capability similarly needs the appropriate format and serving support. It is not evidence that every locally generated answer will satisfy a schema without validation.[^card]
+Structured outputs likewise depend on proper formatting and serving-side validation rather than assuming every local generation obeys a schema automatically.[^card]
 
 ## Evidence for adjustable reasoning
 
@@ -82,15 +82,15 @@ Structured output capability similarly needs the appropriate format and serving 
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 2](#figure-2) measures average chain of thought **plus answer** length. It supports a test time accuracy versus generation budget tradeoff on these tasks, not a universal latency curve or a guarantee that high effort helps every request. The broader benchmark comparisons use pass@1 and specified reasoning levels; some math results allow tools while a comparison model's result does not. Compare matched tool conditions, not headline bars alone.[^report]
+[Figure 2](#figure-2) plots accuracy against average chain-of-thought **plus answer** length, illustrating a clear test-time compute tradeoff on AIME 2025 and GPQA Diamond while reminding us that higher effort spends more tokens and latency without guaranteeing gains on every task. Broader benchmark tables report pass@1 at specified reasoning levels, and some math comparisons permit tools where baseline models do not, so compare matched tool conditions alongside headline scores.[^report]
 
-The card's safety evaluations include jailbreak resistance, instruction hierarchy, hallucinations and adversarial fine tuning. Open weights allow later modification, so published default safety behavior is not a system level guarantee after fine tuning or arbitrary tool integration.[^report]
+Safety testing covers jailbreak resistance, instruction hierarchy, hallucinations, and adversarial fine-tuning. Because open weights can be fine-tuned or wired to arbitrary tools downstream, default safety scores describe the released checkpoint rather than an unbreakable system guarantee.[^report]
 
 ## Limits and reusable lessons
 
-This is a text model, not a VLM. Its released weights and inference components are Apache 2.0, with a separate usage policy referenced by the model card; the report artwork uses CC BY 4.0. Public weights do not make the training corpus or complete RL stack public.[^license][^report]
+gpt-oss is a text-only model. Its released weights and reference inference code ship under Apache 2.0 alongside a usage policy referenced by the model card, while the report figures use CC BY 4.0; the pretraining corpus and full RL stack remain private.[^license][^report]
 
-The transferable lesson is to study **the network, representation format and execution harness together**. Sparse FFNs make stored capacity affordable to activate; quantization makes it cheaper to hold; a correct agent protocol makes its trained skills usable. Continue to [MiniMax M1](/architectures/models/minimax-m1/) for a more explicit policy optimization recipe.
+The transferable lesson is to study **the network, quantization format, and agent protocol as one system**. Sparse FFNs make large capacity affordable to activate, MXFP4 makes it compact to store, and Harmony makes its trained reasoning and tool skills usable in practice. Continue to [MiniMax M1](/architectures/models/minimax-m1/) for a more explicit policy-optimization recipe.
 
 [^report]: OpenAI. [gpt-oss-120b & gpt-oss-20b Model Card](https://arxiv.org/pdf/2508.10925v1), August 2025. Sections 2 to 5, Tables 1 and 3, Figures 1 to 3 and Appendix 1. Exact report inspected October 10, 2026.
 [^config]: OpenAI. [Released 120b configuration](https://huggingface.co/openai/gpt-oss-120b/blob/b5c939de8f754692c1647ca79fbf85e8c1e70f8a/config.json). Shapes, layer patterns, positions and quantization inspected; no runtime executed.

@@ -1,7 +1,7 @@
 ---
 title: DeepSeek-V4.1-Flash
 description: Follow causal encoding, cross-layer cache sharing, approximate replay and multimodal agent training in DeepSeek-V4.1-Flash.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -39,7 +39,7 @@ engine, protocol library and surrounding production services.
 
 ## Architecture
 
-The language backbone has 40 causal layers, split into a 20-layer encoder and a 20-layer decoder. Images pass through a separate vision encoder and projector; their embeddings join text at the language input. Each language block combines attention, an expert FFN and four-stream residual mixing.[^report][^config]
+V4.1-Flash splits its depth in half so long prompts can be encoded cheaply while generated tokens still get full-depth reasoning. The 40-layer causal backbone divides into a 20-layer encoder and a 20-layer decoder, with images entering through a separate vision encoder and projector that join text embeddings at the input. Every language block combines attention, an expert FFN, and four-stream residual mixing.[^report][^config]
 
 <FocusCanvas size="diagram" label="A causal encoder supplies hidden states to decoder global KV; local attention, Engram, a vision encoder and DSpark remain separate paths.">
   <SourceFigure id="figure-1" src="/figures/model-studies/deepseek-v4-1-flash/architecture.png" alt="A causal encoder supplies hidden states to decoder global KV; local attention, Engram, a vision encoder and DSpark remain separate paths." minWidth={740}>
@@ -52,17 +52,15 @@ The language backbone has 40 causal layers, split into a 20-layer encoder and a 
   </SourceFigure>
 </FocusCanvas>
 
-Figure 1 shows the network structure, not the optimized execution schedule. The long CED arrow supplies decoder history from encoder output. The lower visual branch joins the input; Engram is learned memory, not conversation KV.
+[Figure 1](#figure-1) maps the module connections: the long CED arrow feeds encoder outputs directly into the decoder's global KV, the visual branch merges at the input, and Engram sits on the side as learned static memory rather than conversation KV.
 
-The first two encoder blocks use only sliding-window attention. The next 18 share compressed history in three groups. The decoder shares one global cache source, with layers either refreshing or reusing sparse selections. All attention-bearing layers still compute their own queries and local sliding-window values.[^report][^config]
-
-
+The first two encoder blocks use only sliding-window attention, and the next 18 share compressed history in three groups. Across the decoder, layers share a single global cache source while alternating between refreshing and reusing sparse selections; every attention layer still computes its own queries and local sliding-window values.[^report][^config]
 
 ## Why separate encoding and decoding?
 
-Tool calls can return far more tokens than the assistant subsequently generates. In a usual decoder-only model, every prompt token traverses every layer to build that layer's cache. Causal Encoder-Decoder, or CED, lets upper layers construct global KV directly from final lower-half hidden states. Prompt processing can therefore stop most full-depth computation at the midpoint.[^report]
+Agent tool calls routinely dump tens of thousands of tokens into context for a few hundred tokens of output. In a standard decoder-only model, every prompt token must traverse every layer just to populate each layer's KV cache. Causal Encoder-Decoder (CED) lets the upper 20 layers project their global KV directly from the final encoder hidden state, allowing prompt prefill to stop most full-depth computation at layer 20.[^report]
 
-The **encoder remains causal**. This is not T5's bidirectional source encoder, and “encoder” does not imply access to future tokens. During generation, each new token goes through both halves. The architecture changes where upper-layer history comes from, not the autoregressive order.[^report]
+Crucially, the **encoder stays strictly causal** (unlike T5's bidirectional encoder), so it never looks ahead at future tokens. During generation, each new token still flows through both halves; CED changes where upper-layer history comes from while preserving standard autoregressive decoding.[^report]
 
 <FocusCanvas size="wide" label="Encode the long prompt; reuse history while generating">
   <ModelFlow id="figure-2" title="Encode the long prompt; reuse history while generating" lanesJson='[{"label":"Optimized long-prompt prefill","steps":[{"label":"Image + text","detail":"Visual and text embeddings"},{"label":"Causal encoder","detail":"20 layers; no future access","accent":true},{"label":"Global KV sources","detail":"Project decoder history from encoder output"},{"label":"Local-state replay","detail":"Last 128 tokens through decoder"}],"note":"Most prompt positions skip full decoder computation. Decoder local SWA state is approximate."},{"label":"Generated-token computation","steps":[{"label":"New token","detail":"One embedding"},{"label":"Causal encoder","detail":"Update reusable history"},{"label":"Decoder","detail":"20 layers read global KV + local SWA","accent":true},{"label":"Next-token logits","detail":"Sampling extends the sequence"}],"note":"Generated tokens pass through both halves. Layer queries and SWA remain local even when global KV is shared."}]'>
@@ -70,15 +68,15 @@ The **encoder remains causal**. This is not T5's bidirectional source encoder, a
   </ModelFlow>
 </FocusCanvas>
 
-Figure 2 isolates the reported serving schedule. Most prompt positions use the encoder and global projections; only a short recent suffix is replayed through the decoder. Generated tokens still traverse both halves.
+[Figure 2](#figure-2) traces that serving schedule: most prompt tokens run through the encoder and global projections alone, only a short recent suffix is replayed through the decoder to prime local windows, and generated tokens traverse both halves.
 
-For decoder layer `l`, the reported global projection is:
+Because every decoder cache-producing layer <MathExpression tex="l" /> derives its global history directly from the final encoder state <MathExpression tex="H_{20}" />, it needs only the two lightweight projections in [Equation (1)](#equation-1):
 
 <MathExpression display number="1" tex="C_l=H_{20}W_l^{KV},\qquad Z_l=H_{20}W_l^Z" />
 
-`C` supplies history content and `Z` supplies compression weights. Equation (1) describes a decoder cache-producing layer; CSA2 consumers reuse that source rather than each storing an independent projection. Local SWA KV still comes from each layer's own hidden state.[^report]
+Here <MathExpression tex="C_l" /> supplies the history content and <MathExpression tex="Z_l" /> supplies the compression weights. [Equation (1)](#equation-1) applies only to cache-producing layers, since downstream CSA2 consumer layers reuse that shared buffer while computing their own local sliding-window KV from their own hidden states.[^report]
 
-For long prompts of length `N` and window `W`, the reported layer-work approximation is `O(20N + 20W)` instead of `O(40N)`, assuming the optimized bounded-replay path. This suppresses mechanism-specific projection, indexing and image costs; it is not a complete FLOP formula. Savings are less compelling when prompts are short or generated output dominates.[^report]
+For a long prompt of length <MathExpression tex="N" /> and replay window <MathExpression tex="W" />, the optimized bounded-replay path reduces per-token layer traversal from <MathExpression tex="O(40N)" /> to roughly <MathExpression tex="O(20N + 20W)" /> (setting aside projection, indexing, and vision overhead). That tradeoff pays off most on prompt-heavy agent workloads, and narrows when prompts are short or generated outputs dominate.[^report]
 
 ## CSA2: share storage, then decide whether to share selection
 
@@ -101,11 +99,11 @@ CSA2 replaces V4's alternating CSA/HCA design with three statically assigned mod
   </SourceFigure>
 </FocusCanvas>
 
-Read Figure 3 left to right. The disappearing projection and indexer boxes show what is reused. Main queries and local SWA KV remain in every panel.
+Read [Figure 3](#figure-3) left to right: the disappearing projection and indexer boxes show exactly what each mode skips, while main queries and local SWA KV stay private in every layer.
 
-Every mode still has its own attention query and local SWA values. Cache ownership and selection ownership are separate contracts. Encoder source layers pool pairs of positions without V4's overlapping compressor; the decoder global source uses ratio one, so it does **not** pool positions at all. Its savings come largely from sharing across layers and precision.[^report][^config]
+Separating cache ownership from selection ownership lets layers share storage without locking every layer to the same attended tokens. Encoder source layers pool pairs of positions (dropping V4's overlapping compressor), whereas the decoder's single global source uses ratio one with no sequence pooling at all, getting its memory savings from cross-layer sharing and low precision instead.[^report][^config]
 
-The decoder's first Full layer searches the whole causally visible history and builds a candidate pool of up to 16,384 positions. Later Reindex layers search within that pool and each select up to 512 entries. This bounds **later** indexer work, not the initial full-history scan. An important fact excluded from the candidate pool cannot be recovered by a deeper reindexer.[^report]
+To keep indexing cheap across decoder depth, the first Full layer scans the entire causally visible history to build a shared candidate pool of up to 16,384 positions, and later Reindex layers search only inside that pool to pick their own top 512 entries. That two-stage funnel caps indexing cost in every deeper Reindex layer while the first Full layer still scans the full history; any fact left out of the candidate pool cannot be recovered deeper down.[^report]
 
 <FocusCanvas size="diagram" label="The first decoder indexer scores full history and selects blocks for a shared pool. Later indexers rescore only pool positions and produce their own top-512 selections.">
 <SourceFigure id="figure-4" src="/figures/model-studies/deepseek-v4-1-flash/hierarchical-indexer.png" alt="The first decoder indexer scores full history and selects blocks for a shared pool. Later indexers rescore only pool positions and produce their own top-512 selections." minWidth={760}>
@@ -118,61 +116,54 @@ The decoder's first Full layer searches the whole causally visible history and b
 </SourceFigure>
 </FocusCanvas>
 
-The candidate pool is **not simply the first layer's Top-512**. Block scores
-are the maximum of their position scores; selecting 2,048 blocks of eight
-positions gives 16,384 candidate positions. Later layers choose within that
-wider pool. The hierarchical restriction is introduced during post training
-and is used identically at inference; it is not an untrained serving shortcut.
-[^hierarchical]
+[Figure 4](#figure-4) shows why the shared pool is much broader than the first layer's own top-512: each block of eight positions takes the maximum of its token scores, and keeping the top 2,048 blocks yields 16,384 candidate positions for deeper layers to rescore. Because this hierarchical funnel is introduced during post-training and applied identically at inference, the model learns to retrieve within that budget.[^hierarchical]
 
 ## Global KV is not all memory
 
-Main KV uses E2M1 FP4 values with one E4M3 scale per 16 channels, without a second global scale. Quantization-aware training adapts the model to this format; values are dequantized for attention. The indexer uses its own low-precision path. This reduces storage, not automatically every attention operation's arithmetic cost.[^report]
+Main KV values are stored in E2M1 FP4 with one E4M3 scale per 16 channels and no second global scale, while the indexer uses its own low-precision path. Quantization-aware training adapts the model to this format, and values are dequantized on the fly for attention, so the main win is cache capacity and memory bandwidth rather than raw arithmetic.[^report]
 
-The 890-byte figure counts shared global **main KV plus indexer-key buffers**, not 890 bytes per layer or main KV alone. At one million positions, the derived global portion is about 0.89GB in decimal units before alignment and system overhead. Local SWA caches, incomplete compression state, model weights, Engram tables and activation buffers remain additional costs. Four-bit KV does not mean four-bit everything.[^report]
+The headline 890 bytes per token covers both shared global **main KV and indexer-key buffers** across the whole model. At one million positions, that shared global buffer totals roughly 0.89GB in decimal units before alignment and allocator overhead; local SWA caches, incomplete compression state, model weights, Engram tables, and activation buffers remain separate memory budgets.[^report]
 
-Engram is a different memory: learned parameter tables addressed by deterministic token n-gram hashes, then gated by context. Its 196B parameters add sparse memorization capacity without dense traversal of the entire table. They do not store the current conversation. The report places two modules at layers 1 and 14, and omits the original Engram convolution.[^report][^config]
+Engram serves a completely different purpose from KV caching: it is a learned 196B-parameter lookup table addressed by deterministic token n-gram hashes and gated by context. Placed at layers 1 and 14 (without the original Engram convolution), it expands static memorization capacity without dense table scans or conversation-history overhead.[^report][^config]
 
 ## Bounded replay is approximate
 
-Local attention dependencies accumulate through depth. Exact reconstruction of missing SWA state can require replaying a window multiplied by layer count. V4.1 instead replays the most recent 128 tokens, truncating local attention at that replay boundary while retaining available global context.[^report]
+Because local sliding-window dependencies compound across layers, exact reconstruction of missing SWA state can require replaying a window multiplied by layer count. V4.1 sidesteps that cost by replaying only the most recent 128 tokens, truncating local attention at that boundary while keeping the full global context intact.[^report]
 
-This serves two cases: rebuild encoder SWA after a global-cache hit without local state, and initialize decoder SWA without running the entire prompt through the decoder. The reconstructed state is **not mathematically identical** to a full forward pass. The authors report negligible degradation in their tests and simulate decoder replay during post training, but leave untested boundary cases open.[^report]
+That bounded replay serves two jobs: rebuilding encoder SWA after a global-cache hit that dropped local state, and initializing decoder SWA without running the entire prompt through the decoder. The resulting state is **not mathematically identical** to a full forward pass; the authors report negligible degradation in testing and simulate decoder replay during post-training, while leaving untested boundary cases open.[^report]
 
-The reported approximately eightfold persistent-cache reduction versus V4 is workload-dependent: global history remains long-lived, while local SWA moves to short-lived host memory and can be reconstructed on a miss. It does not promise eightfold lower total serving memory.[^report]
+Moving local SWA into short-lived host memory (reconstructed on a miss) while keeping global history compact drives the reported roughly eightfold persistent-cache reduction versus V4 on long-context workloads, though total serving memory still includes weights, activations, and transient state.[^report]
 
 ## Vision and the rest of the block
 
-DeepSeek-ViT has 32 layers, width 1,024 and 14-pixel patches. Two-dimensional RoPE supports variable resolution. A `3 × 3` pixel-unshuffle reduces the spatial token count by nine while moving information into channels; a two-layer projector maps the resulting features to language width 5,120. It is not simply dropping eight of every nine patches.[^report][^config]
+To handle variable-resolution images without flooding the language backbone with visual tokens, DeepSeek-ViT pairs 2D RoPE with aggressive spatial downsampling. The vision encoder has 32 layers, width 1,024, and 14-pixel patches; a `3 × 3` pixel-unshuffle cuts the spatial token count by nine by folding spatial detail into channels rather than dropping patches, and a two-layer projector maps those features to the 5,120-wide language stream.[^report][^config]
 
-Each FFN activates one shared expert plus six of 384 routed experts. Training maintains separate load-balancing corrections for image and text tokens, because balanced aggregate traffic can conceal modality-specific imbalance.[^report]
+Each FFN activates one shared expert plus six of 384 routed experts. Training maintains separate load-balancing corrections for image and text tokens so balanced aggregate traffic cannot hide modality-specific collapse.[^report]
 
-Single-Pass mHC shifts input-mixing coefficients by one block to remove a fusion dependency and lower activation traffic. DSpark is trained separately after backbone pretraining and proposes draft blocks for speculative verification. Drafting several tokens does not remove the main model's autoregressive correctness requirement.[^report]
+Single-Pass mHC shifts input-mixing coefficients by one block to break a fusion dependency and reduce activation traffic. After backbone pretraining, DSpark is trained separately to draft multi-token blocks for speculative decoding, with the main autoregressive model verifying every draft to preserve exact output quality.[^report]
 
 <details>
 <summary>DSpark, Engram and optimizer details</summary>
 
-DSpark uses three drafting blocks with a 128-token local window and proposes
-five positions in parallel. A lightweight Markov head models dependencies
-among drafts; a confidence head estimates conditional acceptance, then prefix
-survival. The scheduler combines these estimates with measured engine
-throughput curves to choose verification length for the current load. It is
-adaptive speculative execution, not five independently accepted next tokens.
-After frozen-backbone preparation, DSpark trains alongside post training,
-but its objective does not backpropagate into the backbone.[^extensions]
+DSpark uses three drafting blocks with a 128-token local window to propose five
+positions in parallel. A lightweight Markov head models dependencies among
+drafts, while a confidence head estimates conditional acceptance and prefix
+survival; the scheduler combines those estimates with measured engine throughput
+curves to pick the verification length for the current load. After
+frozen-backbone preparation, DSpark trains alongside post-training without
+backpropagating its objective into the backbone.[^extensions]
 
-Engram uses n-grams of orders 2, 3 and 4, with eight hash heads per order and
-distinct prime-sized tables. Token-ID-based addressing permits host-memory
-prefetch before a layer needs the values; context-aware gating decides their
-contribution. Hash addressing is not semantic retrieval from a document store.
-[^extensions]
+Engram hashes token n-grams of orders 2, 3, and 4 using eight hash heads per
+order into distinct prime-sized tables. Because addressing depends only on token
+IDs, the runtime can prefetch entries from host memory before a layer needs them,
+and context-aware gating modulates their contribution.[^extensions]
 
-Sinkhorn has two roles here. mHC uses it to constrain residual mixing;
-the optimizer uses row/column balancing of momentum-derived updates for large
-embedding tables and the output head. **Balanced updates are not a requirement
-that embedding weights themselves form a doubly stochastic matrix.** Head-wise
-Muon gives attention heads distinct preconditioners; AdamW remains for other
-selected parameters.[^optimization]
+Sinkhorn normalization plays two distinct roles here: inside mHC it constrains
+residual mixing matrices, whereas inside the optimizer it balances rows and
+columns of momentum updates for large embedding tables and the output head
+(**without constraining the embedding weights themselves to be doubly
+stochastic**). Head-wise Muon gives attention heads separate preconditioners,
+while AdamW updates the remaining non-matrix parameters.[^optimization]
 
 </details>
 
@@ -182,29 +173,18 @@ The language model starts with sparse attention at 64K, rather than V4's dense w
 
 The report explicitly attributes its post-training contribution to **data and environments**, not a newly invented RL algorithm. It synthesizes tasks as a problem, environment and verification system; filters correctness and difficulty; and reaudits tasks using new trajectories. SFT and RL develop capabilities before full-vocabulary on-policy distillation consolidates over 40 teachers.[^report]
 
-Vision preparation has a deliberate resolution curriculum. SigLIP-style sigmoid
-contrastive training limits resolution to 224 × 224; the subsequent autoregressive
-stage adapts to higher resolution with a temporary 4B MoE language model,
-which is then discarded. During backbone pretraining the resulting vision encoder
-stays frozen until learning-rate decay, except that its final normalization is
-trainable throughout. These stages are different from a simple joint-from-scratch
-vision-language run.[^vision-training]
+Vision preparation follows a deliberate resolution curriculum rather than a single joint-from-scratch run: SigLIP-style sigmoid contrastive training caps resolution at 224 × 224, then an autoregressive stage adapts to higher resolution using a temporary 4B MoE language model that is later discarded. During main backbone pretraining, the vision encoder stays frozen until learning-rate decay, with only its final normalization left trainable throughout.[^vision-training]
 
-Its asynchronous workflow time-shares rollout and learning on the same devices. Sample-level dispatch mitigates long tails, while dataset concurrency controls, early-short-sample handling and stale-token loss masks address length bias and off-policy effects. Asynchrony is an engineering tradeoff, not free additional data.[^report]
+The asynchronous RL system time-shares rollouts and policy updates on the same devices. Sample-level dispatch smooths long-tail trajectories, while dataset concurrency controls, early-short-sample handling, and stale-token loss masks counter length bias and off-policy drift.[^report]
 
 <details>
 <summary>Released implementation versus optimized serving</summary>
 
-Cross-layer sharing also creates a distributed-training dependency. A **shadow
-indexer** is an executable replica on another pipeline stage with one logical
-parameter owner. The owner handles optimization and checkpointing; parameter
-synchronization and gradient aggregation keep replicas consistent. Intermediate
-states still cross pipeline boundaries. This supports stage-local execution;
-it is not another inference mode or a removal of communication.[^shadow-indexer]
+Cross-layer sharing also introduces a pipeline-parallel dependency during training. A **shadow indexer** places an executable replica on another pipeline stage while keeping a single logical parameter owner for optimization and checkpointing, synchronizing parameters and aggregating gradients across stages so each stage can execute locally while still exchanging intermediate states.[^shadow-indexer]
 
-The pinned Python source allocates shared global buffers only in cache-source layers and retains independent local window buffers. Targeted inspection covers `Attention._compress_kv`, cache/index ownership, `SharedAttention` and `Transformer.forward`.[^code]
+The pinned Python source allocates shared global buffers only in cache-source layers and retains independent local window buffers. Targeted inspection covers `Attention._compress_kv`, cache/index ownership, `SharedAttention`, and `Transformer.forward`.[^code]
 
-Its straightforward main forward loop still runs every backbone layer on the supplied chunk. It does not implement the report's complete skip-most-decoder-prefill and bounded-replay serving path. It also simulates FP4 quantization in ordinary tensors rather than establishing the packed 890-byte physical cache. The reference code is evidence for selected contracts, not a benchmark of the production system.[^code]
+That reference forward loop still runs every backbone layer on the supplied chunk and simulates FP4 quantization in ordinary tensors rather than implementing the skip-decoder prefill, bounded-replay path, or packed 890-byte cache. Treat the reference code as executable documentation of the module contracts rather than a benchmark of the production engine.[^code]
 
 The card states MIT for the repository and weights, supported by the inspected license file. Neither this grant nor public artifacts establish a fully released training corpus or a reproduced training run. The original report diagrams above use the release repository's MIT grant for associated documentation, with its notice retained. No substantial code excerpt is copied.[^card][^license]
 

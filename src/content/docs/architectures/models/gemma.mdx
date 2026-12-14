@@ -1,7 +1,7 @@
 ---
 title: Gemma
 description: The original dense baseline, multi-query versus multi-head state, and what a small-model release actually discloses.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -49,33 +49,33 @@ Text becomes token IDs, then scaled embeddings. Each layer reads earlier positio
   </SourceFigure>
 </FocusCanvas>
 
-In Figure 1, the attention projection is **4,096 wide**, not 3,072: sixteen heads times 256. The output projection maps it back to the residual width. Many introductions assume that head count times head width must equal model width; this released design is a counterexample. That equality is a design convention, not a Transformer law.[^config][^code]
+In [Figure 1](#figure-1), the attention projection is **4,096 wide**, not 3,072: sixteen heads times 256. Decoupling attention width from the residual stream lets the model devote more representational capacity to routing information between tokens without inflating every downstream residual vector, then project back to 3,072 at the output. Many introductions assume that head count times head width must equal model width; Gemma 7B shows that this equality is a design convention, not a Transformer law.[^config][^code]
 
-The inspected RMSNorm evaluates the normalization in float32 and applies a one-centered learned scale before casting back. Input embeddings are multiplied by the square root of the residual width. These details matter when translating weights or implementing a numerical comparison; a generic pre-norm decoder is not automatically weight-compatible.[^code]
+Two numerical details also matter when porting weights or comparing implementations. First, Gemma's RMSNorm computes the normalization in float32 and applies a one-centered learned scale before casting back, which keeps small residual updates stable in low precision. Second, input embeddings are scaled by the square root of the residual width (<MathExpression tex="\sqrt{3072}" />) so token signals start at a consistent magnitude relative to later residual additions. A generic pre-norm decoder will miss both details unless configured explicitly.[^code]
 
 ### Read the gated FFN width carefully
 
-The FFN has separate gate and value projections, multiplies their outputs, and projects back. A useful expression is:[^code]
+After attention mixes information across positions, the feed-forward block transforms each token's features independently using two parallel upward projections. One branch acts as a learned, elementwise valve (passed through GELU) that amplifies, suppresses, or flips the sign of features from the second branch before the down-projection mixes the result back into the residual stream. [Equation (1)](#equation-1) captures this gated FFN path:[^code]
 
 <MathExpression display number="1" tex="\operatorname{FFN}(x)=W_{\mathrm{down}}\bigl(\operatorname{GELU}(W_{\mathrm{gate}}x)\odot W_{\mathrm{up}}x\bigr)" />
 
-Here x is a residual vector and both expanded branches have width 24,576 in Google's 7B reference configuration. The product is elementwise; it is not attention over other positions. The gate can amplify, suppress or change the sign of intermediate features before the down projection mixes them.[^config][^code]
+In [Equation (1)](#equation-1), <MathExpression tex="x" /> is a residual vector and both expanded branches have width 24,576 in Google's 7B reference configuration. Because the Hadamard product (<MathExpression tex="\odot" />) operates elementwise at each position, this block never mixes across tokens; it increases per-token expressivity at the cost of a third large projection matrix.[^config][^code]
 
-The report's Table 1 lists a feed-forward hidden dimension of 49,152, twice the reference branch width. For this code trace, **24,576 means one branch**. Doubling it when constructing both gate and up matrices would incorrectly inflate the model. The paired widths explain the numerical correspondence, but the report does not explicitly define that counting convention; the official configuration establishes the executable branch size.[^report][^config]
+Watch out for a subtle reporting quirk when checking dimensions. The report's Table 1 lists a feed-forward hidden dimension of 49,152, which is twice the reference branch width. In the executable code trace, **24,576 is the width of each individual branch**. Treating 49,152 as the per-branch width when building both gate and up matrices would double the FFN parameter count; the official configuration establishes 24,576 as the implemented size.[^report][^config]
 
 ### MQA changes state, not the number of questions
 
-Original 2B has eight query heads but only one KV head. Each query head can ask a different question of the same stored key/value representations. In 7B, all sixteen query heads have distinct KV heads. For an unquantized cache, a basic storage estimate is:[^config][^code]
+During autoregressive generation, every past token leaves behind a key and value vector in each layer so the decoder does not have to recompute the prefix. Gemma 2B uses multi-query attention (MQA): all eight query heads read from a single shared KV head, letting each query ask a different question of the same cached memory at one-eighth the cache cost. Gemma 7B instead uses full multi-head attention, giving all sixteen query heads their own distinct KV heads. [Equation (2)](#equation-2) estimates the raw storage footprint of an unquantized KV cache:[^config][^code]
 
 <MathExpression display number="2" tex="M_{\mathrm{KV}}=2BLTH_{\mathrm{KV}}d_hb" />
 
-B is batch size, L layers, T cached positions, H_KV KV heads, d_h head width and b bytes per element. The factor two counts keys and values. This counts state only, not weights, activations or allocator overhead.
+Here <MathExpression tex="B" /> is batch size, <MathExpression tex="L" /> is the number of layers, <MathExpression tex="T" /> is cached sequence length, <MathExpression tex="H_{\mathrm{KV}}" /> is KV head count, <MathExpression tex="d_h" /> is head width, and <MathExpression tex="b" /> is bytes per element, with the leading factor of two counting keys and values. [Equation (2)](#equation-2) tracks cached state only, leaving aside model weights, activations, and allocator overhead.
 
-For B = 1, T = 8,192 and two-byte elements, the derived 7B cache is **3.5 GiB**. Original 2B's eighteen layers and one KV head give **144 MiB** under the same assumptions. These are arithmetic storage budgets, not measured resident memory or latency. Model-weight quantization alone does not guarantee either cache is quantized.[^config]
+Plugging in <MathExpression tex="B = 1" />, <MathExpression tex="T = 8{,}192" />, and two-byte elements yields **3.5 GiB** of KV cache for 7B, compared with **144 MiB** for 2B's eighteen layers and single KV head. That 25x gap shows why attention head sharing matters so much for serving memory. Keep in mind that these are raw storage budgets rather than measured resident memory or latency, and quantizing model weights alone does not automatically quantize the KV cache.[^config]
 
 ## Training: language, dialogue, preferences
 
-The public model card identifies web text, code and mathematics as the data domains. It describes filtering and benchmark decontamination rather than releasing a complete data manifest. A corpus description is not a reproducible dataset.[^card]
+The public model card identifies web text, code and mathematics as the pretraining domains, describing quality filtering and benchmark decontamination without releasing a full corpus manifest.[^card]
 
 | Stage | What the target teaches | Disclosure boundary |
 | --- | --- | --- |
@@ -83,15 +83,15 @@ The public model card identifies web text, code and mathematics as the data doma
 | Supervised tuning | Responses to synthetic and human-created English prompts | Filtering, attribution and refusal goals described; complete example set absent[^report] |
 | Human-preference optimization | Prefer outputs judged helpful and safe | Report names a Bradley-Terry reward model and an unspecified novel RL algorithm; do not relabel it PPO or GRPO[^report] |
 
-The distinction is useful for reproduction. Matching the decoder gives a weight-compatible forward path. Matching the assistant additionally requires the tokenizer, dialogue formatting, data and alignment process. An architecture diagram cannot substitute for those missing ingredients.
+This staged split matters whenever you try to reproduce or swap components. Matching the decoder architecture gives you a weight-compatible forward pass, while matching the assistant behavior additionally depends on the tokenizer, dialogue formatting, data mixture, and alignment pipeline.
 
 ## Inference: the prompt is part of the contract
 
-The base checkpoint predicts text continuations. For an instruction-tuned checkpoint, use its tokenizer's conversation template, including role and turn delimiters; the original report warns that an unformatted prompt is out of distribution for that training.[^report][^card]
+The base checkpoint predicts text continuations. For an instruction-tuned checkpoint, you need its tokenizer's conversation template, including role and turn delimiters; the report notes that unformatted prompts fall outside the distribution the assistant was trained on.[^report][^card]
 
-Prefill processes the prompt and stores each layer's keys and values. Decode adds new token states and advances positions without recomputing the whole prefix. RoPE is applied to queries and keys; the cached history and causal mask must agree about positions. The selected implementation uses the cache object's update path, while generation and sampling sit outside the core decoder.[^code]
+Prefill processes the prompt in parallel and populates each layer's KV cache. Decode then appends one new token's keys and values at a time without recomputing earlier positions. Because RoPE encodes position into queries and keys, the cached history and causal mask must stay synchronized on position offsets. In the inspected Transformers code, the cache object owns state updates while sampling and generation logic live outside the core decoder.[^code]
 
-A model can therefore load successfully yet behave badly if the application changes its template, stop tokens or padding convention. This is an interface failure, not evidence that the architecture is incapable of conversation. No serving throughput was measured here.
+In practice, a checkpoint can load cleanly and still produce degraded replies if the serving wrapper alters its chat template, stop tokens, or padding conventions. That points to a prompt-contract mismatch rather than a flaw in the underlying decoder.
 
 ## Evidence: compare tasks, not a composite headline
 
@@ -108,9 +108,9 @@ A model can therefore load successfully yet behave badly if the application chan
   </SourceFigure>
 </FocusCanvas>
 
-Read Figure 2 by category. Averaging different benchmarks hides prompting and metric differences; it cannot identify whether vocabulary, FFN width or training data caused a gain. The report's Table 6 also mixes rerun and previously published baselines, and its later preference table describes Gemma 1.1. Those boundaries matter more than a single “better than 7B peers” summary.[^report]
+Read [Figure 2](#figure-2) by individual category rather than collapsing it into a single "better than 7B peers" verdict. Grouped averages smooth over prompting and metric differences, and full-model scores cannot disentangle whether vocabulary size, FFN width, or training data drove a particular gain. In addition, report Table 6 mixes rerun and previously published baselines, and the later preference table reflects Gemma 1.1 rather than the initial instruction checkpoint.[^report]
 
-The model card likewise cautions about bias, inaccurate answers and task-dependent performance. A favorable benchmark does not remove the need to test the exact checkpoint in the intended application.[^card]
+The model card also highlights bias, factual errors, and task-dependent behavior, so strong academic averages still call for direct testing on your target workload.[^card]
 
 ## Limitations and lessons
 

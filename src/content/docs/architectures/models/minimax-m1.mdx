@@ -1,7 +1,7 @@
 ---
 title: MiniMax M1
 description: Long reasoning on a hybrid backbone, importance weight clipping and the numerical realities of online RL.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -17,7 +17,7 @@ MiniMax M1 turns the Text 01 hybrid into a long reasoning model. Its main contri
 - **Long input and long thinking are different budgets.** M1 supports 1M input context, with released 40K and 80K thinking versions.[^report]
 - **CISPO clips weights, not the entire policy update.** Detached, capped importance ratios still scale a log probability gradient for tokens outside the usual PPO trust region.[^report]
 - **Numerical agreement is part of RL correctness.** The team fixes training versus rollout probability mismatch by raising the output head precision.[^report]
-- **The low cost headline is scoped.** The reported $534,700 estimates the RL run's GPU rental, not foundation model development.[^report]
+- **The low cost headline is scoped.** The reported \$534,700 estimates the RL run's GPU rental, excluding foundation model development.[^report]
 
 Study scope: June 2025 report, the released 80K configuration and license. Text 01 supplies the inherited architecture; M1 supplies continued training, CISPO and reasoning evaluations. Evidence checked October 10, 2026. No training or inference run reproduced.
 
@@ -29,7 +29,7 @@ Study scope: June 2025 report, the released 80K configuration and license. Text 
 | Backbone | 80 layers; seven lightning layers per full attention layer.[^report][^config] |
 | Continued pretraining | 7.5T additional tokens on the Text 01 checkpoint, not the complete foundation corpus.[^report] |
 | Context and generation | Reported 1M input; 40K / 80K thinking releases. The 40K model is an intermediate training phase.[^report] |
-| RL compute | 512 H800 GPUs for three weeks; reported rental estimate $534,700. Pretraining, data and total project costs excluded.[^report] |
+| RL compute | 512 H800 GPUs for three weeks; reported rental estimate \$534,700. Pretraining, data and total project costs excluded.[^report] |
 | Controlled optimizer test | Qwen2.5 32B base on mathematical RL; separate from the full M1 run.[^report] |
 
 ## From foundation model to reasoning policy
@@ -40,25 +40,25 @@ Study scope: June 2025 report, the released 80K configuration and license. Text 
 </ModelFlow>
 </FocusCanvas>
 
-The network retains the Text 01 expert blocks, post normalization and seven to one attention pattern. Lightning layers update recurrent state, while full layers maintain growing KV history. That reduces repeated attention work during long reasoning, but does not remove the FFN, full layer cache or the linear cost of generating each new token.[^report][^config]
+[Figure 1](#figure-1) maps how M1 builds on the inherited Text 01 backbone. The network keeps Text 01's expert blocks, post-normalization, and 7:1 lightning-to-full attention pattern: lightning layers maintain compact recurrent state while periodic full layers preserve exact token lookup. That hybrid structure cuts attention overhead during long chains of thought, though FFN work, full-layer KV caches, and per-token generation costs remain.[^report][^config]
 
-Continued pretraining improves natural QA extraction, parsing and deduplication, and increases STEM, code, book and reasoning content to 70%. The report avoids synthetic data **in this continued pretraining corpus**, not throughout all development: RL later includes synthetic logic tasks. A constant learning rate of 8e-5 covers 2.5T tokens, followed by 5T tokens decaying to 8e-6.[^report]
+Continued pretraining sharpens natural QA extraction, parsing, and deduplication while raising STEM, code, book, and reasoning share to 70%. The team avoids synthetic text during this continued pretraining phase to keep the base distribution grounded, then introduces synthetic logic tasks during RL where exact verification is straightforward. Learning rate holds constant at 8e-5 for 2.5T tokens before decaying to 8e-6 over 5T tokens.[^report]
 
-Context grows smoothly from 32K to 1M across four stages, because aggressive length jumps caused gradient explosions. Cold start SFT teaches reflection based reasoning across several domains, with math and code around 60% of examples. Those interventions jointly prepare RL; the final outcome should not be attributed to CISPO alone.[^report]
+Context expands gradually from 32K to 1M across four stages because abrupt length jumps triggered gradient explosions. Cold-start SFT then teaches reflection-based reasoning across domains, with math and code making up roughly 60% of examples. Together, the data shift, staged context growth, and cold-start SFT prepare the policy for RL, so M1's final gains reflect the entire pipeline alongside CISPO.[^report]
 
 ## CISPO: keep the token's gradient, cap its weight
 
-Let <MathExpression tex="r_{i,t}=\pi_\theta(o_{i,t}\mid q,o_{i,\lt t})/\pi_{\mathrm{old}}(o_{i,t}\mid q,o_{i,\lt t})" /> be the importance ratio. For a positive advantage, PPO's clipped surrogate can become flat once this ratio exceeds its upper bound. M1 observed that rare reflection tokens often crossed that boundary and no longer contributed gradients during later updates on the same rollout batch. The reported setup makes 16 off policy update rounds per generation batch sampled from the old policy, making the probability mismatch increasingly consequential.[^report]
+Let <MathExpression tex="r_{i,t}=\pi_\theta(o_{i,t}\mid q,o_{i,\lt t})/\pi_{\mathrm{old}}(o_{i,t}\mid q,o_{i,\lt t})" /> be the importance ratio. When an advantage is positive, PPO's clipped surrogate flattens out once this ratio crosses its upper bound, zeroing the gradient. M1's authors noticed that rare reflection tokens frequently hit that ceiling and stopped receiving updates during later passes over the same rollout batch, a problem magnified by running 16 off-policy updates per generated batch.[^report]
 
-The core CISPO objective uses a token average with a detached clipped weight. This is not the complete final 80K stabilization recipe:
+To keep those reflection tokens learning without letting extreme ratios destabilize updates, CISPO detaches and clips the importance weight itself rather than flattening the objective. [Equation (1)](#equation-1) and [Equation (2)](#equation-2) define this core token-averaged objective:
 
 <MathExpression display number="1" tex="J_{\mathrm{CISPO}}=\mathbb E\left[\frac{1}{\sum_i |o_i|}\sum_i\sum_t\operatorname{sg}(\widehat r_{i,t})\,\widehat A_i\,\log\pi_\theta(o_{i,t}\mid q,o_{i,\lt t})\right]" />
 
 <MathExpression display number="2" tex="\widehat r_{i,t}=\operatorname{clip}(r_{i,t},1-\epsilon_{\mathrm{low}}^{\mathrm{IS}},1+\epsilon_{\mathrm{high}}^{\mathrm{IS}})" />
 
-Here sg means stop gradient. Group relative advantages compare response rewards within a prompt's rollout group. The gradient is proportional to the **capped weight times advantage times log probability gradient**, rather than the derivative of a clipped surrogate. Thus a positive weight can still update an out of range token. It is not unbounded REINFORCE: weight clipping changes the estimator and introduces bias.[^report]
+Here <MathExpression tex="\operatorname{sg}" /> denotes stop-gradient, and group-relative advantages <MathExpression tex="\widehat A_i" /> compare response rewards within a prompt's rollout group. Because [Equation (1)](#equation-1) differentiates only through the log-probability term, the gradient scales as the **capped weight times advantage times log-probability gradient**, keeping out-of-range tokens active. Capping the ratio in [Equation (2)](#equation-2) trades a small amount of estimator bias for stability instead of reverting to unbounded REINFORCE.[^report]
 
-The reported implementation effectively removes the lower clipping bound, tunes the upper bound, uses dynamic sampling and a length penalty, and omits a reference KL penalty. The denominator averages across generated tokens, not equally across responses of unequal length. These details affect optimization and should not be dropped from the explanation.[^report]
+In practice, M1 effectively drops the lower clipping bound, tunes the upper bound, adds dynamic sampling and a length penalty, and removes the reference KL penalty. Averaging over all generated tokens (rather than equally across responses of different lengths) further shapes optimization dynamics alongside the clipped ratio.[^report]
 
 <FocusCanvas label="Controlled CISPO versus GRPO and DAPO comparison" size="figure">
 <SourceFigure id="figure-2" src="/figures/model-studies/minimax-m1/cispo-ablation.png" alt="AIME 2024 score versus training steps for GRPO DAPO and CISPO on Qwen2.5 32B base" minWidth={420}>
@@ -72,11 +72,11 @@ The reported implementation effectively removes the lower clipping bound, tunes 
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 2](#figure-2) plots AIME avg@32, rather than pass@1, and supports better score per update under this math RL setup and approximately half the steps to a comparable DAPO score. **Half the update count is not automatically half the wall clock cost**, and does not prove every domain benefits. The controlled proxy model also differs from the released 456B hybrid.[^report]
+[Figure 2](#figure-2) tracks AIME avg@32 (rather than pass@1) on Qwen2.5 32B, showing faster progress per update and roughly half the steps to match DAPO's score. Fewer update steps do not automatically translate to half the wall-clock time, and this 32B math ablation serves as a controlled proxy rather than a direct test on the full 456B hybrid across all domains.[^report]
 
 ## When a faster kernel makes the policy wrong
 
-RL ratios assume the rollout policy's probabilities and the trainer's probabilities refer to the same computation. M1 found substantial disagreement even before a meaningful parameter change. Layerwise investigation localized a key problem to large LM head activations; raising the output head to FP32 improved alignment and allowed rewards to grow.[^report]
+Importance ratios assume the rollout engine and the trainer compute the same probabilities for the same weights. M1 uncovered significant disagreement even before any meaningful parameter update. Layer-by-layer checks traced the divergence to large activations in the LM head; promoting the output head to FP32 restored alignment and unlocked steady reward growth, as shown in [Figure 3](#figure-3).[^report]
 
 <FocusCanvas label="M1 numerical agreement between rollout and training before and after the output head precision fix" size="figure">
 <SourceFigure id="figure-3" src="/figures/model-studies/minimax-m1/precision-alignment.png" alt="Training versus inference token probability scatter plots move closer to the diagonal after the FP32 output head change" minWidth={560}>
@@ -90,21 +90,21 @@ RL ratios assume the rollout policy's probabilities and the trainer's probabilit
 </SourceFigure>
 </FocusCanvas>
 
-The optimizer was also sensitive to AdamW beta settings; the report uses beta1 0.9, beta2 0.95 and epsilon 1e-15. A repetition detector stops generation after 3,000 consecutive tokens each above probability 0.99. This is an explicit rollout rule, not a learned proof that long reasoning is always productive.[^report]
+The optimizer was also sensitive to AdamW settings, settling on <MathExpression tex="\beta_1=0.9" />, <MathExpression tex="\beta_2=0.95" />, and <MathExpression tex="\epsilon=10^{-15}" />. During rollouts, an explicit repetition detector halts generation after 3,000 consecutive tokens above probability 0.99, cutting off degenerate loops rather than waiting for the policy to stop on its own.[^report]
 
 ## Extending thinking without collapsing the policy
 
-The 80K version grows its generation window through 40K, 48K, 56K, 64K, 72K and 80K. The 40K policy filters easy problems; harder math and code become more prominent. Synthetic reasoning is downsampled after repetitive, homogeneous outputs destabilize longer training. Perplexity convergence and the 99th percentile of output length guide transitions.[^report]
+The 80K model expands its generation budget through 40K, 48K, 56K, 64K, 72K, and 80K. The intermediate 40K policy filters out easy problems so harder math and code dominate later training, while synthetic reasoning is downsampled after repetitive, homogeneous outputs destabilized longer runs. Perplexity convergence and the 99th percentile of output length trigger each stage transition.[^report]
 
-Negative reward responses became disproportionately longer than positive ones, accumulating large negative gradients late in the sequence. The remedy combines sample level loss with token level normalization, early stops repetitive outputs, and lowers gradient clipping and the upper importance ratio cap. The paper does not give a complete algebraic specification of that combined loss. Equation (1) explains core CISPO, not every final 80K adjustment.[^report]
+As sequences lengthened, negative-reward responses grew much longer than positive ones, piling up large negative gradients late in the trajectory. M1 counters this by blending sample-level loss with token-level normalization, stopping repetitive rollouts early, and tightening both gradient clipping and the upper importance-ratio cap. While [Equation (1)](#equation-1) captures core CISPO, the paper leaves the exact algebraic form of this combined 80K stabilization loss unspecified.[^report]
 
 ## Rewards and the actual task mixture
 
-RL mixes verifiable math, executable competition code, 41 synthetic logic tasks and sandboxed real repository software engineering with nonverifiable tasks scored by generative reward models. The latter reward quality cannot be assumed identical to a deterministic test. Software engineering reward depends on the constructed environment and test coverage, not merely plausible code text.[^report]
+RL combines verifiable math, executable competition code, 41 synthetic logic tasks, and sandboxed real-repository software engineering with open-ended tasks scored by generative reward models (GenRM). Deterministic tests supply hard grounding for math and code, whereas GenRM provides softer preference feedback on open-ended tasks, and software engineering rewards are only as reliable as their sandboxed test suites.[^report]
 
-The model's theoretical attention FLOP curves favor M1 over DeepSeek R1 as generation becomes very long. They are **model calculation estimates**, not measured same hardware end to end request latency. Benchmark comparisons also vary tools and task harnesses. Strong long context recall and tool results coexist with weaker competition math/code relative to some later baselines.[^report]
+Theoretical attention FLOP curves favor M1 over DeepSeek R1 as chains of thought grow very long, though those curves reflect analytical FLOP estimates rather than same-hardware end-to-end latency benchmarks. Benchmark comparisons also vary tools and harnesses, with strong long-context recall and tool use sitting alongside weaker competition math and code than some later baselines.[^report]
 
-General reward models introduce a second moving target. The report finds that offline length bias checks can still fail during online RL: the policy earns more reward by writing longer without improving task success. Continuous monitoring triggers reward model recalibration, with additional reward shaping and normalization. RL starts with rule verified reasoning tasks, then gradually mixes general tasks judged by GenRM. A strong offline judge score is not sufficient protection against reward exploitation.[^report]
+General reward models add a second moving target: even judges that pass offline length-bias checks can be exploited during online RL as the policy learns to earn higher scores by writing longer responses without improving accuracy. Continuous monitoring triggers reward-model recalibration alongside reward shaping and normalization. M1 therefore begins RL on rule-verified reasoning tasks before gradually mixing in GenRM-scored general tasks.[^report]
 
 ## Limits and useful lessons
 

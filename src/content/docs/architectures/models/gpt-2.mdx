@@ -1,7 +1,7 @@
 ---
 title: GPT-2
 description: Understand task transfer, a released causal decoder, parameter counts, and generation cache ownership.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -25,8 +25,8 @@ for each task?[^report]
   and incremental KV tensors; the caller owns sampling and cache accumulation.[^code][^sample]
 
 For a learner, GPT-2 makes the boundary between representation, prediction, and
-generation unusually easy to inspect. This is its value in this collection,
-not a claim that a 2019 model is a competitive assistant today.
+generation unusually clean to inspect. That architectural clarity is why it
+belongs in this collection as a foundational baseline.
 
 Study scope: the report, pinned small checkpoint configuration and tokenizer,
 and original model and sampling code were inspected. No checkpoint was run.
@@ -48,17 +48,18 @@ Representative artifact: `openai-community/gpt2`, the released small base model.
 ## What changed
 
 The central shift is the task interface. Instead of attaching a supervised head
-for every task, the report asks whether an ordinary continuation objective can
-learn useful input and output patterns from diverse text. A document followed
-by a question, or an article followed by a summary cue, changes what continuation
-is likely. This is evidence of task transfer, not proof of reliable instruction
-following.[^report]
+for every task, GPT-2 tests whether plain next-token prediction on diverse web
+text can absorb task patterns directly from context. Appending a question after
+a passage, or `TL;DR:` after an article, shifts the conditional distribution
+toward the desired answer. That demonstrates zero-shot task transfer, even
+though reliability remains far below modern instruction-tuned assistants.[^report]
 
-The architecture remains recognizably a Transformer decoder. The report moves
-LayerNorm before each residual branch, adds a final LayerNorm, and describes
-depth dependent residual initialization. Larger capacity and broader data are
-part of the experiment; the results do not isolate normalization as the cause
-of downstream improvements.[^report]
+Architecturally, GPT-2 stays close to the original Transformer decoder while
+making a key stability adjustment: it moves LayerNorm before each residual
+branch, adds a final LayerNorm before the output head, and scales residual
+projection initializations by depth. Because the paper scales model capacity
+and data alongside these tweaks, downstream gains reflect the combined recipe
+rather than normalization alone.[^report]
 
 ## Model identity
 
@@ -69,16 +70,16 @@ of downstream improvements.[^report]
 | Code trace | OpenAI repository, `model.py` and `sample.py`[^code][^sample] |
 | Openness | Original repository code uses MIT; the hosted artifact card declares MIT. WebText is not released as a browsable training dataset.[^license][^card] |
 
-The parameter labels need care: the report's Table 2 and the released card use
-different counts. The concrete dimensions here describe the pinned small
-artifact, not a silent substitution into every historical result.
+Watch the parameter labels carefully: the report's Table 2 calls the smallest
+model 117M, whereas the released checkpoint configuration adds up to 124M. The
+dimensions below trace the pinned released small artifact.
 
 ## Architecture
 
-The input contract is a batch of token IDs. Token embeddings and learned
-position embeddings are added. Twelve residual blocks mix the permitted text
-history and transform each token's features. Final normalization and the
-transposed token embedding matrix produce vocabulary logits.[^code]
+A forward pass takes a batch of token IDs, sums token embeddings with learned
+position embeddings, and routes the stream through twelve causal residual
+blocks before applying a final LayerNorm and projecting back to vocabulary
+logits with the transposed token embedding matrix ([Figure 1](#figure-1)).[^code]
 
 <FocusCanvas size="diagram" label="GPT-2 decoder and residual block">
   <ArchitectureDiagram kind="gpt2" id="figure-1">
@@ -86,14 +87,18 @@ transposed token embedding matrix produce vocabulary logits.[^code]
   </ArchitectureDiagram>
 </FocusCanvas>
 
-The objective factorizes a sequence into next token conditionals:[^report]
+Training and generation both rest on the chain rule of probability: a sequence's
+joint likelihood factors into a product of left-to-right next-token conditionals,
+as written in [Equation (1)](#equation-1):[^report]
 
 <MathExpression display number="1" tex="
 p(x_{1:T})=\prod_{t=1}^{T}p(x_t\mid x_{\lt t})
 " />
 
-For a block input `x`, attention and FFN branches read normalized features,
-but each residual addition retains the unnormalized stream:[^code]
+Inside each of the twelve blocks, GPT-2 uses a pre-norm residual layout. Normalizing
+the input to each sublayer while leaving the main residual highway unnormalized
+keeps gradient flow clean from the final loss back to early layers, as shown in
+[Equation (2)](#equation-2):[^code]
 
 <MathExpression display number="2" tex="
 \begin{aligned}
@@ -104,88 +109,94 @@ h &= u+\operatorname{FFN}(\operatorname{LN}_2(u))
 
 ### Causal attention and learned positions
 
-Each head has width `768 / 12 = 64`. The code forms queries, keys, and values,
-scales their dot products, masks disallowed future positions, and normalizes
-with softmax. During cached decoding, the mask is aligned to the end of the
-combined history, not naively to a square current token matrix.[^code]
+Each of the twelve attention heads has width <MathExpression tex="768 / 12 = 64" />.
+Attention forms queries, keys, and values, scales dot products, masks out future
+positions so [Equation (1)](#equation-1) stays strictly causal, and applies
+softmax. During cached decoding, the causal mask aligns to the end of the full
+history rather than a small square over only the newly arrived tokens.[^code]
 
-Learned position rows are indexed using the past length plus the current
-offset. The 1,024 row position table is an architectural boundary of this
-artifact; a larger API input allowance would not establish that these learned
-positions support longer context.[^config][^code]
+Position embeddings are looked up from a learned 1,024-row table indexed by past
+length plus current offset. Because each index up to 1,023 has its own learned
+vector, 1,024 tokens is a hard architectural ceiling for this checkpoint rather
+than a soft software limit.[^config][^code]
 
 ### Dense FFNs and a tied output head
 
-The FFN expands 768 features to 3,072, applies the released GELU approximation,
-and projects back. Attention mixes positions; this FFN transforms the features
-at each position. Its two affine projections include biases. The final head
-reuses token embedding weights rather than storing a second vocabulary matrix.[^code]
+Each feed-forward block expands the 768-wide residual stream to 3,072, applies
+GPT-2's GELU approximation, and projects back to 768 (with biases on both affine
+layers). While attention routes information across positions, the FFN transforms
+each token's features in isolation. At the top of the stack, tying the output
+head to the input token embedding table saves an entire <MathExpression tex="50{,}257 \times 768" />
+weight matrix (~38.6M parameters).[^code]
 
 <details>
 <summary>Derive the released small model's parameter count</summary>
 
-Let `V = 50,257`, `C = 1,024`, `D = 768`, and `L = 12`. Counting the
-embedding tables, attention and FFN weights and biases, two LayerNorms per block,
-and the final LayerNorm gives this local derivation from the inspected code:
+Adding up the token and position embedding tables, the attention and FFN weights
+and biases across all twelve blocks, two LayerNorms per block, and the final
+LayerNorm yields the exact parameter count in [Equation (3)](#equation-3), using
+<MathExpression tex="V = 50{,}257" />, <MathExpression tex="C = 1{,}024" />,
+<MathExpression tex="D = 768" />, and <MathExpression tex="L = 12" />:
 
 <MathExpression display number="3" tex="
 P=VD+CD+L(12D^2+13D)+2D=124{,}439{,}808
 " />
 
-The tied vocabulary head contributes no additional `V × D` matrix. This
-explains the released architecture count; it does not establish the reason
-for the paper's earlier 117M label.[^code][^config][^report]
+Because the output projection reuses the token embedding table, there is no
+second <MathExpression tex="V \times D" /> term in [Equation (3)](#equation-3).
+This accounts for the released 124M card figure, though the public report does
+not explain why its earlier table printed 117M.[^code][^config][^report]
 
 </details>
 
 <details>
 <summary>Initialization: the report is not a training implementation</summary>
 
-The report scales residual-layer initialization by the inverse square root
-of the number of residual layers. That is an explicit depth-aware training
-choice, separate from moving normalization. The released TensorFlow inference
-definition uses the same default 0.02 initializer for both residual projections;
-it restores learned checkpoint weights and does not document the original
-training initialization. Reinitializing that file is therefore not a faithful
-reproduction of the report's training recipe.[^report][^code]
+In the report, residual-layer projection weights are scaled by
+<MathExpression tex="1/\sqrt{2L}" /> at initialization to keep variance from
+growing with depth. The released TensorFlow inference script instead uses a
+default 0.02 initializer for both residual projections because its job is to
+restore trained checkpoint weights. Reinitializing from that inference script
+therefore omits the report's depth-scaled training initialization.[^report][^code]
 
 </details>
 
 ## Training
 
-WebText selected linked pages through Reddit voting, then extraction,
-deduplication, and cleaning. The reported corpus excluded Wikipedia and links
-created after December 2017. Removing one source does not guarantee the absence
-of benchmark overlap.[^report]
+WebText gathers web pages linked from highly upvoted Reddit posts, followed by
+text extraction, deduplication, and filtering, while excluding Wikipedia and
+links created after December 2017. Excluding Wikipedia reduces obvious overlap
+with common benchmarks, though Section 4 of the report notes that web text can
+still overlap with test sets.[^report]
 
-Training predicts subsequent tokens using text itself as supervision.
-The report gives a batch size of 512 and says learning rates were selected
-against a 5% held out WebText split. It does not provide a complete training
-implementation, total token budget, or all optimizer settings for reproducing
-the released small model.[^report]
+Training optimizes [Equation (1)](#equation-1) directly on raw text with a batch
+size of 512 and learning rates tuned on a 5% held-out WebText split. Because the
+report omits the training script, total token count, and full optimizer schedule
+for the small checkpoint, the released files document inference rather than a
+complete training reproduction.[^report]
 
-There is no chat template, SFT, or RL stage to infer from the presence of a
-question and answer prompt. Those prompts change conditioning, not the
-checkpoint's training history.[^report][^card]
+GPT-2 has no chat template, supervised instruction tuning, or RLHF stage.
+Question-and-answer prompts work strictly by steering next-token conditioning
+from pretraining patterns.[^report][^card]
 
 ## Inference and cache ownership
 
-The inspected tokenizer metadata uses byte level encoding and decoding with
-50,257 vocabulary entries. Tokenization settings remain part of the interface:
-byte coverage does not mean that every language received comparable training.[^tokenizer][^report]
+The tokenizer uses byte-level BPE with 50,257 entries, ensuring that any valid
+UTF-8 string can be encoded without out-of-vocabulary failures. That universal
+encoding contract is separate from language skill: coverage of raw bytes does
+not imply equal training exposure across languages.[^tokenizer][^report]
 
 Byte-level **BPE is not one token per byte**. UTF-8 bytes supply a 256-symbol
-base, then learned merges compact frequent byte sequences. Before merging,
-the tokenizer separates character categories, with special treatment of spaces,
-to avoid spending many vocabulary entries on punctuation variants of the same
-word. This balances open-string coverage with shorter sequences; byte coverage
-alone says nothing about equal multilingual competence.[^report]
+base alphabet, and learned merges compress frequent byte sequences into compact
+subwords. Pre-tokenization separates character classes and handles spaces
+specially so punctuation variants of the same word do not waste vocabulary
+slots, balancing open-string coverage against shorter sequences.[^report]
 
-The original `model` function returns the current call's new keys and values.
-It constructs `present` before concatenating `past` for attention. In
-`sample_sequence`, the caller concatenates these new tensors onto the retained
-history, applies temperature and truncation to the last position's logits,
-and selects the next token.[^code][^sample]
+In OpenAI's reference code, `model` computes the current step's new keys and
+values (`present`) before concatenating them with `past` for attention. The
+caller (`sample_sequence`) owns state management: it appends `present` onto the
+retained cache, applies temperature and top-k/top-p filtering to the final
+position's logits, and picks the next token ([Figure 2](#figure-2)).[^code][^sample]
 
 <FocusCanvas size="diagram" label="GPT-2 generation and cache ownership">
   <GptCacheFigure id="figure-2">
@@ -193,11 +204,15 @@ and selects the next token.[^code][^sample]
   </GptCacheFigure>
 </FocusCanvas>
 
-Figure 2 separates the network's returned tensors from the state retained for
-the next call. The model uses the full history for attention, but returns only
-the new KV positions. The caller appends those positions and samples a token.
+[Figure 2](#figure-2) highlights the clean separation between the stateless
+network forward pass and the stateful generation loop. Because the model returns
+only the newly computed KV slice while reading the full accumulated history, the
+caller controls how memory grows across decoding steps.
 
-For batch `B`, current length `T`, and retained history `N`:
+To make that cache contract concrete, the table below lists the tensor shapes
+flowing through `model.py` and `sample.py` for batch size <MathExpression tex="B" />,
+current step length <MathExpression tex="T" /> (prompt length during prefill, or
+1 during single-token decode), and retained history length <MathExpression tex="N" />:
 
 | Tensor | Small checkpoint shape |
 | --- | --- |
@@ -206,14 +221,15 @@ For batch `B`, current length `T`, and retained history `N`:
 | New KV tensors | `B × 12 × 2 × 12 × T × 64` |
 | Accumulated KV history | `B × 12 × 2 × 12 × N × 64` |
 
-These shapes follow the pinned code. Caching avoids recomputing past projections,
-but attention still reads retained keys and values. No latency or memory
-benchmark was performed here.[^code][^sample]
+Caching avoids recomputing past key and value projections at every step, though
+each new token still attends over all <MathExpression tex="N" /> cached
+positions as history grows.[^code][^sample]
 
 ## Evaluation and limits of transfer
 
-The report's task results are not one universal score, and many headline
-results describe its largest model rather than this small artifact.
+The report's headline results span four model sizes (up to 1.5B) and vary widely
+by task, so it helps to separate scaling trends from what this 124M small
+checkpoint does on its own.
 
 | Question | Author reported evidence and conditions |
 | --- | --- |
@@ -221,14 +237,14 @@ results describe its largest model rather than this small artifact.
 | Can a task cue alter behavior? | Table 4 reports CNN/Daily Mail ROUGE average 21.40 with a summary cue versus 15.03 without it, using the largest model and the section 3.6 generation setup.[^report] |
 | Does fluent continuation imply a useful system? | The report's discussion describes summarization as rudimentary and notes uneven transfer across tasks. These are limitations of the same study, not a later replication.[^report] |
 
-The scale comparison changes capacity, not just one architectural mechanism.
-The summary cue comparison is a more targeted prompt intervention, but neither
-establishes modern assistant reliability. Section 4 investigates training and
-test overlap; it does not certify every example as uncontaminated.[^report]
+Scaling capacity improves perplexity dramatically across the family, and adding
+a simple `TL;DR:` cue measurably shifts summarization scores on the largest
+model. Even so, the authors themselves note that zero-shot transfer is uneven
+and that Section 4's overlap analysis cannot rule out all train/test leakage.[^report]
 
-The original model card warns about factual unreliability and biases inherited
-from text. Public weights and readable code are useful for study, but do not
-make the model appropriate for every deployment.[^original-card]
+The original model card likewise flags factual errors and social biases
+inherited from web text, reinforcing that GPT-2's enduring value is as a
+transparent study baseline rather than a production assistant.[^original-card]
 
 ## Lessons and related models
 

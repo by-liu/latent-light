@@ -1,11 +1,12 @@
 ---
 title: Mamba
 description: Input-dependent state-space models combine selective memory with efficient scans and fixed-size generation state.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
 import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
+import MathExpression from '../../../../components/MathExpression.astro';
 
 <ModelResources reportHref="https://arxiv.org/abs/2312.00752v2" modelHref="https://huggingface.co/state-spaces/mamba-2.8b" modelName="state-spaces/mamba-2.8b" />
 
@@ -33,7 +34,11 @@ This study covers **original Mamba**, published in December 2023, and the releas
 | Generation state | Fixed per-layer convolution and SSM states, independent of sequence length |
 | Availability | Base checkpoint and Apache 2.0 implementation; no original assistant recipe established here |
 
-The checkpoint config pins layer count and width and leaves its SSM settings empty; the inspected Mamba1 implementation supplies expansion 2, state size 16, and convolution width 4. These are traced defaults, not values written explicitly in the checkpoint JSON. Code inspection did not execute weights or measure serving performance.[^2][^3][^4]
+The checkpoint config pins layer count and width while leaving its SSM settings
+empty, so the expansion factor of 2, state size 16, and convolution width 4
+come from the inspected Mamba1 code defaults rather than explicit JSON fields.
+All findings below come from report and source inspection without executing
+weights or running serving benchmarks.[^2][^3][^4]
 
 ## Motivation: remember selectively, not by position alone
 
@@ -54,7 +59,12 @@ Mamba makes parts of the recurrence depend on the current input. It does not com
   </SourceFigure>
 </FocusCanvas>
 
-In Figure 1, fixed copying can use predictable offsets. Selective copying must preserve relevant tokens despite varying gaps. Induction must recognize a repeated key and recall what followed it. These are controlled toy tasks that motivate selectivity, not demonstrations that a released language model remembers everything.[^1]
+In [Figure 1](#figure-1), fixed copying can rely on predictable offsets,
+whereas selective copying must hold onto relevant tokens across variable gaps
+and induction must spot a repeated key and recall what followed it. These
+controlled synthetic tasks motivate why content-dependent gating matters,
+though solving them does not by itself guarantee perfect long-range recall in a
+full language model.[^1]
 
 ## Architecture: one mixer, two branches
 
@@ -71,17 +81,34 @@ In Figure 1, fixed copying can use predictable offsets. Selective copying must p
   </SourceFigure>
 </FocusCanvas>
 
-Read Figure 2 upward from the input. Mamba’s main branch contains convolution, activation and an SSM; the other branch supplies a gate. Their outputs multiply before the final projection. The black box groups the mixer, not the residual skip, which the surrounding language block supplies.
+Read [Figure 2](#figure-2) upward from the input. Mamba's main branch runs a
+short causal convolution, an activation, and the selective SSM, while a
+parallel branch supplies a multiplicative gate before the final output
+projection. The outer residual skip connection sits around this mixer block in
+the language stack.
 
 ## The selective recurrence
 
-An explanatory discrete recurrence is:[^1]
+At each token, Mamba updates a compact recurrent hidden state using
+input-dependent transition and projection parameters, then reads out the next
+representation ([Equation (1)](#equation-1)):[^1]
 
 <MathExpression display number="1" tex="h_t=\overline{A}_t h_{t-1}+\overline{B}_t x_t,\qquad y_t=C_t h_t+D x_t" />
 
-The bars denote discretized transition and input coefficients. The learned underlying A is fixed across tokens; the input-dependent step size Δ_t changes its effective discrete transition. B_t controls what enters the state, and C_t controls what is read out. D is a direct skip term. This compact equation suppresses channel dimensions and the surrounding block gate.[^1][^3]
+The bars denote discretized transition and input coefficients. The learned
+underlying <MathExpression tex="A" /> stays fixed across tokens, while the
+input-dependent step size <MathExpression tex="\Delta_t" /> shifts its
+effective discrete decay. <MathExpression tex="B_t" /> governs what enters the
+state, <MathExpression tex="C_t" /> governs what is read out, and
+<MathExpression tex="D" /> is a direct skip term (channel dimensions and the
+outer block gate are suppressed here for clarity).[^1][^3]
 
-Intuitively, Δ_t controls how strongly the system updates or forgets, B_t controls writing, and C_t controls reading. These are learned functions of features, not hard rules that identify “important” words perfectly. The state has multiple coordinates per channel, which gives it more representational capacity than a single scalar gate.[^1]
+Intuitively, <MathExpression tex="\Delta_t" /> decides how strongly to update
+or forget, <MathExpression tex="B_t" /> controls writing, and
+<MathExpression tex="C_t" /> controls reading. Because each channel carries a
+multi-dimensional state vector rather than a single scalar gate, the mixer has
+richer memory capacity per channel, even though these learned projections are
+soft heuristics rather than exact keyword filters.[^1]
 
 <FocusCanvas size="figure" label="Current features project to input dependent B, C and delta. Delta discretizes the fixed underlying A transition; the expanded channel state carries history from h previous to h current, and C reads the output.">
   <SourceFigure id="figure-3" minWidth={720} src="/figures/model-studies/mamba/selective-state.png" alt="Current features project to input dependent B, C and delta. Delta discretizes the fixed underlying A transition; the expanded channel state carries history from h previous to h current, and C reads the output.">
@@ -96,89 +123,199 @@ Intuitively, Δ_t controls how strongly the system updates or forgets, B_t contr
   </SourceFigure>
 </FocusCanvas>
 
-In Figure 3, the blue projections make B, C and Δ depend on the current input; A remains a learned underlying transition. Orange paths carry the expanded recurrent state. The GPU memory inset motivates computing that large state efficiently on chip instead of storing its full history in HBM.
+In [Figure 3](#figure-3), the blue projections make
+<MathExpression tex="B" />, <MathExpression tex="C" />, and
+<MathExpression tex="\Delta" /> depend on the current input while
+<MathExpression tex="A" /> remains a learned underlying transition. Orange
+paths carry the expanded recurrent state, and the GPU memory inset motivates
+computing that state in fast on-chip SRAM instead of writing its full history
+out to HBM.
 
-The selective state diagram shows the recurrence, not the complete block. Its Δ update and its recurrent readout are distinct from the surrounding multiplicative gate.[^1][^3]
+[Figure 3](#figure-3) zooms into the selective recurrence itself; the
+surrounding multiplicative gate and residual path sit outside this inner
+core.[^1][^3]
 
 <details>
 <summary>The selective tensors and a discretization nuance</summary>
 
-For batch B and sequence T, B_t and C_t are projected to B × T × N and shared across inner channels; Δ has shape B × T × d_inner. A has shape d_inner × N, while the recurrent state has shape B × d_inner × N. Selection is not a fresh dense transition matrix for every channel and token.[^1][^3]
+For batch <MathExpression tex="B" /> and sequence length
+<MathExpression tex="T" />, <MathExpression tex="B_t" /> and
+<MathExpression tex="C_t" /> have shape
+<MathExpression tex="B \times T \times N" /> and are shared across inner
+channels, while <MathExpression tex="\Delta" /> has shape
+<MathExpression tex="B \times T \times d_{\mathrm{inner}}" />. The transition
+matrix <MathExpression tex="A" /> has shape
+<MathExpression tex="d_{\mathrm{inner}} \times N" />, and the recurrent state
+has shape <MathExpression tex="B \times d_{\mathrm{inner}} \times N" />.
+Selection therefore modulates a diagonal state update rather than generating a
+fresh dense transition matrix at every token.[^1][^3]
 
-The inspected Mamba1 default uses a low-rank step-size projection with rank ceil(d_model / 16), giving 160 for width 2,560. A is parameterized as negative exp(A_log), and a softplus makes Δ positive. Consequently exp(ΔA) supplies a channel-wise decaying transition; content changes its effective rate.[^3]
+The inspected Mamba1 default uses a low-rank step-size projection with rank
+<MathExpression tex="\lceil d_{\mathrm{model}} / 16 \rceil" /> (160 for width
+2,560). <MathExpression tex="A" /> is parameterized as
+<MathExpression tex="-\exp(A_{\log})" />, and a softplus keeps
+<MathExpression tex="\Delta" /> positive, so
+<MathExpression tex="\exp(\Delta A)" /> always yields a channel-wise decaying
+transition whose decay rate adapts to the input.[^3]
 
-The report introduces zero-order-hold discretization, where the input coefficient is A⁻¹(exp(ΔA) − I)B. The inspected one-token fallback instead multiplies the input by ΔB while retaining exp(ΔA) for the state transition. Do not label that concrete code path an exact implementation of the paper's displayed input discretization. This distinction does not by itself establish a quality difference.[^1][^3]
+While the paper derives zero-order-hold discretization with input term
+<MathExpression tex="A^{-1}(\exp(\Delta A) - I)B" />, the inspected one-token
+inference fallback simplifies the input update to
+<MathExpression tex="\Delta B" /> while keeping
+<MathExpression tex="\exp(\Delta A)" /> for the state transition. This small
+implementation shortcut is worth noting when matching paper equations to code,
+though it does not by itself imply a quality gap.[^1][^3]
 
 </details>
 
 ## The block is more than the state equation
 
-The inspected Mamba1 block projects a width-d input into two branches at expanded width 2d. One branch passes through a depthwise causal convolution and SiLU activation. From those features, linear projections produce Δ, B, and C. The SSM output is gated with SiLU applied to the other branch, then projected back to width d.[^3]
+Inside a Mamba1 block, an input of width <MathExpression tex="d" /> expands
+into two parallel branches of width <MathExpression tex="2d" />. One branch
+runs through a depthwise causal convolution and SiLU activation before linear
+projections produce <MathExpression tex="\Delta" />,
+<MathExpression tex="B" />, and <MathExpression tex="C" />. The SSM output is
+then multiplied by SiLU applied to the second branch and projected back to
+width <MathExpression tex="d" />.[^3]
 
-The language stack wraps this mixer with normalization and residual addition. The released config enables RMSNorm, a fused add-and-normalize path, and residual accumulation in FP32. The original model has neither attention blocks nor separate conventional FFN blocks, but it still contains substantial dense projection computation.[^2][^4]
+The language stack wraps this mixer with RMSNorm and residual addition, using a
+fused add-and-normalize path and FP32 residual accumulation in the released
+config. Even without attention or separate FFN blocks, those expanded input and
+output projections still carry substantial dense matrix-multiplication
+work.[^2][^4]
 
-“Linear time” therefore describes scaling with sequence length at fixed model width and state size. It does not mean there are no matrix multiplications or that increasing width is cheap.
+"Linear time" therefore describes how compute scales with sequence length at a
+fixed width and state size; dense projections still dominate per-token FLOPs
+when model width grows.
 
 ## Hardware-aware scan: recurrence without a serial training bottleneck
 
-Input dependence breaks the time-invariant convolution shortcut used by earlier SSMs. However, the affine state updates can be composed associatively, enabling a parallel scan. The implementation fuses parameter processing, discretization, and scanning so that expanded state is handled in fast on-chip memory rather than written in full to GPU high-bandwidth memory.[^1]
+Making the recurrence input-dependent breaks the time-invariant FFT convolution
+shortcut used by earlier SSMs. Mamba recovers parallel training because affine
+state updates compose associatively via a parallel scan, and its fused CUDA
+kernel keeps the expanded state in fast on-chip SRAM rather than writing the
+full history to GPU HBM.[^1]
 
-The critical avoided tensor has shape roughly batch × sequence × channels × state size. Materializing that history would make the state expansion expensive. The fused operation also recomputes intermediate state during backward instead of storing every expanded activation.[^1]
+The critical avoided tensor has shape roughly batch × sequence × channels ×
+state size. Materializing that 4D history in HBM would bottleneck memory
+bandwidth, so the fused kernel also recomputes intermediate states during the
+backward pass instead of storing every expanded activation.[^1]
 
-For a diagonal transition, write one update as F(h) = a ⊙ h + b. Two known-token updates compose as:[^1]
+For a diagonal transition, write one step as
+<MathExpression tex="F(h) = a \odot h + b" />. Because applying two consecutive
+affine steps collapses into a single affine step ([Equation (2)](#equation-2)),
+a parallel prefix scan can evaluate the whole sequence in parallel whenever all
+tokens are known upfront:[^1]
 
 <MathExpression display number="2" tex="(a_2,b_2)\circ(a_1,b_1)=\left(a_2\odot a_1,\;a_2\odot b_1+b_2\right)" />
 
-Equation (2) is an explanatory derivation of the associative affine composition used by a scan. Even though coefficients depend on each token, the sequence of coefficients is available when all training or prompt inputs are known. A parallel prefix algorithm can compose them without a Python loop over tokens. Autoregressive generation is still sequential because the next input token has not yet been generated.[^1]
+[Equation (2)](#equation-2) shows why training and prompt prefill parallelize
+cleanly: even though every coefficient depends on its token, all input tokens
+are available at once, so a parallel scan avoids a serial loop over the
+sequence. Autoregressive decoding remains sequential only because each new
+token depends on the previous prediction.[^1]
 
-This is a joint algorithm and systems contribution. An efficient recurrence on paper can still be slow if its implementation repeatedly moves large states through memory.
+This is a joint algorithm and systems contribution: an input-dependent
+recurrence only becomes practical at scale when memory movement is controlled
+on chip.
 
 ## Training: a controlled language-model comparison
 
-The released language-model experiments train on 300B Pile tokens using the GPT-NeoX tokenizer. Mamba and the compared Pythia models use 2,048-token sequences; RWKV uses 1,024. The report distinguishes these downstream checkpoints from smaller scaling-law experiments that use the GPT-2 tokenizer and shorter token budgets.[^1]
+The released language-model experiments train on 300B Pile tokens using the
+GPT-NeoX tokenizer, with 2,048-token sequences for Mamba and Pythia (and 1,024
+for RWKV). The paper keeps these 300B downstream checkpoints distinct from its
+smaller scaling-law runs, which use the GPT-2 tokenizer and shorter token
+budgets.[^1]
 
-The recipe uses next-token language modeling with AdamW, gradient clipping, weight decay, no dropout, and a warmed-up cosine schedule. Its improved recipe includes RMSNorm, reduced linear biases, and optimizer settings inspired by contemporary Transformer training. Architecture and recipe both matter, so comparisons to a weaker baseline are not a pure mixer ablation.[^1]
+Training uses next-token language modeling with AdamW, gradient clipping,
+weight decay, no dropout, and a warmed-up cosine schedule, paired with an
+improved Transformer-style recipe (RMSNorm, fewer linear biases, and updated
+optimizer settings). Because both architecture and training recipe improve
+together, full-checkpoint comparisons reflect the combined stack rather than
+the mixer in isolation.[^1]
 
-No SFT, preference optimization, or online RL pipeline is established for the selected base checkpoint. A fluent continuation is not the same product contract as an instruction-following assistant.
+This released 2.8B checkpoint is a base language model with no SFT, preference
+optimization, or RL stage, so it generates continuations rather than acting as
+an instruction-following assistant.
 
 ## Inference: fixed state is a different memory contract
 
-Prompt processing runs the scan and keeps its final SSM state, plus the recent inputs needed by the short convolution. Afterward, the inspected one-token step updates both in place. The cache contains no separate representation for every earlier token.[^3]
+During prompt prefill, Mamba runs the parallel scan and retains only the final
+SSM state plus the last few inputs needed by the short causal convolution.
+During decoding, each new token updates both states in place, so memory never
+grows with sequence length.[^3]
 
-Under equal stored precision, its raw state footprint is approximately:[^3]
+Under uniform stored precision, the raw per-batch state footprint scales with
+layers, inner width, state size, and convolution width
+([Equation (3)](#equation-3)):[^3]
 
 <MathExpression display number="3" tex="M_{\mathrm{state}}\approx BLd_{\mathrm{inner}}(N+K)b" />
 
-N is SSM state size, K is convolution width, and b is bytes per stored value. For batch 1, 64 layers, inner width 5,120, N = 16, K = 4, and two-byte state values, this gives **12.5 MiB** of raw state tensors. This is a derived estimate, not measured VRAM. It excludes weights, activations, temporary buffers, and runtime overhead; implementations may use different precisions for different states.[^2][^3]
+Here <MathExpression tex="N" /> is the SSM state size,
+<MathExpression tex="K" /> is the convolution width, and
+<MathExpression tex="b" /> is bytes per stored value. For batch 1, 64 layers,
+inner width 5,120, <MathExpression tex="N = 16" />,
+<MathExpression tex="K = 4" />, and 2-byte values, [Equation (3)](#equation-3)
+yields **12.5 MiB** of raw state tensors (a derived lower bound excluding model
+weights, activations, temporary buffers, and runtime overhead, and assuming
+uniform precision across states).[^2][^3]
 
-The benefit is stable state size as history grows. The tradeoff is compression: an earlier detail must survive in that state. There is no attention operation that can directly revisit an arbitrary earlier token. Supporting more steps does not prove accurate recall over an arbitrarily long conversation.
+The benefit is constant state size no matter how long generation runs. The
+tradeoff is lossy compression: any earlier fact must survive inside that fixed
+state because there is no attention lookup back to earlier tokens, so running
+for more steps does not guarantee accurate recall over long conversations.
 
 ## Evidence: what the paper actually establishes
 
 ### Released language checkpoints
 
-On the paper’s six-task zero-shot accuracy average, Mamba 2.8B scores **63.3**, compared with Pythia 2.8B at **59.1**. Its Pile validation perplexity is 6.22 versus 6.73, under the same dataset and tokenizer. The average covers LAMBADA, HellaSwag, PIQA, ARC-Easy, ARC-Challenge, and WinoGrande with the specified metric conventions.[^1]
-
-These are author-reported historical results, not a current ranking or our replication. They show that the original alternative was competitive in this regime; they do not establish broad assistant parity with later instruction-tuned LLMs.
+On the paper's six-task zero-shot accuracy average (LAMBADA, HellaSwag, PIQA,
+ARC-Easy, ARC-Challenge, and WinoGrande), Mamba 2.8B scores **63.3** versus
+Pythia 2.8B at **59.1**, with Pile validation perplexity of **6.22** versus
+**6.73** on the same dataset and tokenizer.[^1] These author-reported results
+show that the original attention-free stack was competitive in its 2023 base
+model regime, though they reflect base continuation models rather than modern
+instruction-tuned assistants.
 
 ### Controlled mechanism tests
 
-At roughly 350M scale and Chinchilla-style token budgets, Table 7 changes which parameters are selective. Perplexity falls from 10.93 with none selective to 9.81 with only Δ selective and 8.71 with Δ, B, and C all selective. This is more direct evidence for selection than the full-checkpoint comparison, but it still belongs to the stated smaller experiment.[^1]
+At roughly 350M scale on Chinchilla-style budgets, Table 7 isolates selectivity
+directly: perplexity drops from **10.93** with no selective parameters to
+**9.81** with only <MathExpression tex="\Delta" /> selective, and down to
+**8.71** when <MathExpression tex="\Delta" />, <MathExpression tex="B" />, and
+<MathExpression tex="C" /> are all selective. This controlled ablation gives
+much cleaner causal evidence for selectivity than cross-checkpoint comparisons
+alone.[^1]
 
 ### Speed depends on the exact experiment
 
-The headline 4–5× generation throughput comes from the report’s implementation comparison on an **A100 80GB PCIe GPU**, with a 2,048-token prompt, 128 generated tokens, and varying batch sizes. It compares Mamba 1.4B and an untrained 6.9B model with standard Hugging Face GPT-3-style Transformers of nearby sizes. It is not a measured speedup for this 2.8B checkpoint against a modern optimized inference engine.[^1]
+The headline 4–5× generation throughput comes from the report's benchmark on an
+**A100 80GB PCIe GPU** (2,048-token prompt, 128 generated tokens, varying batch
+sizes), comparing Mamba 1.4B and an untrained 6.9B model against standard
+Hugging Face GPT-3-style Transformers. Treat it as a controlled comparison
+against that baseline rather than a measured speedup for the 2.8B checkpoint
+against modern optimized Transformer serving engines.[^1]
 
-The million-token experiments concern synthetic tasks and other modalities under separate training setups. They are not evidence that the released 2.8B language model has a validated million-token instruction context.[^1]
-
+Similarly, the paper's million-token experiments evaluate synthetic tasks and
+non-text modalities under separate setups, rather than validating million-token
+instruction following on the 2,048-token-trained 2.8B language checkpoint.[^1]
 
 ## Limitations and open questions
 
-The fixed state can lose information, particularly when a task needs exact retrieval from a long history. The original paper itself frames robust long-term behavior as an open direction. Serving efficiency depends on fused kernels, batch size, precision, and hardware. The historical throughput comparison does not isolate every modern backend choice. Full training compute and a complete reproducible optimization record for the selected checkpoint are not disclosed in the inspected report.[^1]
+Fixed-size state can drop details when a task requires exact retrieval from a
+long history, and the authors flag robust long-context recall as an open
+problem. Real-world serving speed depends heavily on fused kernels, batch size,
+precision, and hardware, and total training FLOPs and GPU-hours for the 2.8B
+checkpoint are not disclosed in the report.[^1]
 
-The public repository now supports later Mamba generations; this study traces the Mamba1 class and original checkpoint rather than importing later claims. Weights were not run, so numeric memory estimates remain derivations and performance remains author-reported evidence.[^2][^3][^4]
+Because the public repository now includes later Mamba generations, this study
+stays scoped to the original Mamba1 implementation and `mamba-2.8b` checkpoint,
+relying on source derivations and author-reported benchmarks without executing
+weights.[^2][^3][^4]
 
-Selectivity is not equally beneficial in every modality. Appendix E.4 contrasts discrete language with more continuous audio and reports that fixed, time-invariant SSM behavior can remain useful for audio. The language results should not be generalized into “input dependence always wins.”[^1]
+Finally, selectivity is not universally optimal across modalities: Appendix E.4
+contrasts discrete language with continuous audio and finds that time-invariant
+SSMs can remain strong on audio signals.[^1]
 
 ## Lessons and related models
 

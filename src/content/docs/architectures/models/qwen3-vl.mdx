@@ -1,7 +1,7 @@
 ---
 title: "Qwen3-VL"
 description: "A checkpoint-specific study of adaptive vision, DeepStack feature injection, interleaved positions and staged multimodal post-training."
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -47,10 +47,9 @@ unverified runtime trace. Sources checked October 10, 2026.[^artifact][^code]
 | Standard SFT data: about 1.2M samples | One third text only, two thirds image or video paired with text. This is not the count of all pretraining or RL data. |
 | Training FLOPs and checkpoint accelerator hours | Not disclosed in the inspected report. |
 
-Report level scale and checkpoint configuration are kept separate here.
-Neither the report's infrastructure reaching 10,000 GPUs nor a model card
-context extension claim supplies an 8B hardware cost or deployment guarantee.
-[^report][^artifact][^processor]
+Report-level infrastructure notes (such as clusters reaching 10,000 GPUs) and
+model-card context extensions describe family-level capabilities rather than
+per-checkpoint 8B training costs or serving guarantees.[^report][^artifact][^processor]
 
 ## One input path, additional depth connections
 
@@ -75,12 +74,12 @@ layers.[^report][^code]
 
 The vision encoder also adapts its geometry: **2D rotary positions and
 interpolated learned absolute positions** let a pretrained SigLIP2 encoder
-handle variable patch grids. These vision-side positions are distinct from
-the language decoder's interleaved M-RoPE. In the pinned implementation,
-vision attention is full spatial attention within each temporal tube, not
-causal attention over the complete video; the language decoder integrates
-the ordered groups. Dynamic resolution is not a fixed 448-pixel resize, and
-it does not mean an unlimited pixel budget.[^report][^code][^processor]
+handle variable patch grids, preserving aspect ratio within a configurable pixel
+cap rather than forcing a fixed 448-pixel crop. These vision-side positions are
+distinct from the language decoder's interleaved M-RoPE. Inside the pinned
+implementation, vision attention uses full spatial attention within each
+temporal tube, while the language decoder integrates ordered tubes across
+time.[^report][^code][^processor]
 
 import ArchitectureDiagram from '../../../../components/architectures/ArchitectureDiagram.astro';
 
@@ -98,42 +97,41 @@ report's example inputs, not a fixed budget for the selected 8B checkpoint.
 [Figure 2](#figure-2) isolates the residual addition contract that the family
 overview leaves implicit.[^report][^code]
 
-Figure 2's side path is **addition, not concatenation**. The selected visual
-encoder has 27 blocks at width 1,152. Zero based block indices 8, 16 and 24
-produce the three supplementary features. Their dedicated mergers reduce
-spatial length fourfold and project to width 4,096. The implementation adds
-these vectors only where the visual position mask is true. Text positions do
-not receive direct additions, and the stream continues through subsequent
-decoder blocks.[^artifact][^code]
+Because early vision blocks retain sharper local detail while late blocks carry
+higher-level semantics, tapping multiple encoder depths gives the decoder richer
+visual evidence without lengthening the sequence. In [Figure 2](#figure-2), the
+side path uses **residual addition rather than concatenation**. The selected
+visual encoder has 27 blocks of width 1,152, and zero-based block indices 8, 16,
+and 24 supply the three supplementary feature maps. Dedicated mergers reduce
+each map's spatial length fourfold and project it to the decoder's 4,096 width,
+adding the result only at masked visual positions while leaving text positions
+untouched.[^artifact][^code]
 
-The final feature merger normalizes before grouping, while the dedicated
-DeepStack mergers use normalization after grouping. All use an MLP with a
-GELU activation. This detail matters when reproducing the interface: identical
-shapes do not imply identical learned transformations.[^code]
+One implementation detail matters when reproducing the interface: the final
+merger normalizes before grouping 2 × 2 features, whereas the three DeepStack
+mergers normalize after grouping, though all four use a GELU MLP.[^code]
 
 ### A concrete visual token calculation
 
-A **512 × 768 pixel** image is already divisible by the processor's 32 pixel
-factor and falls within the selected pixel bounds. It yields a 32 × 48 patch
-grid, or 1,536 visual encoder features, and **384 main visual tokens** after
-merging. Image boundary markers add two more positions, before text and chat
-formatting. A still image is repeated to fill the two frame temporal kernel.
-[^artifact][^processor]
-
+With 16 × 16 patches and a 2 × 2 spatial merger, every 32 × 32 pixel block
+becomes one main visual token in the decoder, as captured by
+[Equation (1)](#equation-1). A **512 × 768 pixel** image is already divisible by
+32 and fits inside the configured pixel bounds: it forms a 32 × 48 patch grid
+(1,536 encoder features) and merges into **384 main visual tokens**, plus two
+image boundary markers before text and chat formatting. A still image is
+repeated once to fill the two-frame temporal kernel.[^artifact][^processor]
 
 <MathExpression display number="1" tex="N_{\mathrm{main}}=T_g\frac{H_gW_g}{4},\qquad H_g=H/16,\quad W_g=W/16" />
 
-For this image, the side path supplies three additional arrays, each with
-384 feature vectors. **It does not create 1,152 extra context positions.** It
-does add projections, feature storage and residual operations. A shorter input
-than feature concatenation is not a claim of zero overhead.[^code]
+Using [Equation (1)](#equation-1), the DeepStack side path produces three extra
+384-vector arrays for that image. Adding them residually avoids creating 1,152
+extra context positions, trading sequence length for three lightweight merger
+projections and residual additions.[^code]
 
 For a video with four sampled frames at 512 × 512 pixels, two temporal tubes
-produce 512 merged visual tokens. The processor also inserts two timestamp
-strings and two pairs of boundary markers. Their text token count depends on
-the tokenizer and timestamps, so 512 is not the whole sequence length.
-This is an architecture derivation, not a processor execution or benchmark.
-[^processor]
+yield 512 merged visual tokens via [Equation (1)](#equation-1). The processor
+also inserts two timestamp strings and two pairs of boundary markers, so total
+decoder length grows by the tokenized timestamp and marker overhead.[^processor]
 
 ## Positions and timestamps are different signals
 
@@ -161,12 +159,14 @@ interchangeable signals.[^report][^code][^processor]
 </SourceFigure>
 </FocusCanvas>
 
-The code uses height frequencies at slots 1, 4, …, 58, width at 2, 5, …, 59,
-and temporal frequencies elsewhere. Thus the first 60 slots follow a T/H/W
-pattern and the last four are temporal. “Balanced” describes spreading axes
-across the spectrum, **not assigning exactly one third of channels to each**.
-For ordinary text, all three coordinate streams are equal, so the axis choice
-does not introduce three different text positions.[^code]
+As [Figure 3](#figure-3) illustrates, interleaving spreads each axis across both
+high- and low-frequency rotary bands instead of confining time, height, and
+width to separate frequency ranges. In the inspected code, height uses slots
+1, 4, …, 58, width uses 2, 5, …, 59, and temporal coordinates fill the remaining
+slots, giving a repeating T/H/W pattern across the first 60 slots followed by
+four temporal slots. Here "balanced" means spreading axes across the spectrum
+rather than an exact one-third split. For ordinary text, all three coordinate
+streams stay equal, reducing cleanly to standard 1D RoPE.[^code]
 
 Correct metadata matters. The pinned processor calculates timestamps from
 sampled frame indices and source frame rate; if frame rate is missing, it
@@ -185,17 +185,16 @@ not an independent maximum for every frame.[^processor]
 | S2: long context, about 1T | All components; 32,768 positions; more video, agent and long text content. |
 | S3: long context adaptation, 100B | All components; 262,144 positions; long videos and documents emphasized. |
 
-The report describes a move from per sample loss to a square root normalized
-per token loss to balance text and multimodal contributions. It does not give
-a complete operational formula or all optimizer settings in the inspected
-passage, so this page does not invent a weighting implementation.[^report]
+To keep text and multimodal gradients balanced across uneven sequence lengths,
+the report switches from per-sample loss to a square-root-normalized per-token
+loss (without publishing the exact weighting formula or full optimizer
+settings).[^report]
 
-Data engineering is equally important. The authors recaption web images,
-augment sparse visual clusters, combine synthetic and pseudo labeled document
-parsing, and synthesize grounded STEM examples. Long document data preserve
-page order and include questions requiring multiple pages and layout elements.
-These procedures shape what the model can learn; architectural changes alone
-do not explain the final model's gains.[^report]
+Data engineering carries just as much weight as the architecture. The authors
+recaption web images, augment sparse visual clusters, combine synthetic and
+pseudo-labeled document parsing, and synthesize grounded STEM examples.
+Long-document examples preserve page order and ask questions spanning multiple
+pages and layout elements.[^report]
 
 <details>
 <summary>Document and agent data: the output contract matters</summary>
@@ -224,36 +223,28 @@ therefore not proof of success in a real tool environment.[^report-data]
 
 ### Post-training and its feedback
 
-Standard Instruct SFT and Thinking cold start are different branches. The
-Thinking data use an approximately 1:1 vision-language to text-only ratio;
-the standard SFT set uses a different 2:1 ratio. The reported three-stage
-post-training recipe is a family-level account, not evidence that every
-checkpoint used an identical teacher or rollout budget.[^report-post]
+Standard Instruct SFT and Thinking cold start follow separate branches, and the
+report's three-stage post-training account is described at the family level
+(exact teachers, data splits, and rollout budgets per checkpoint are not fully
+disclosed). Thinking cold-start data use a roughly 1:1 vision-language to
+text-only ratio and include long reasoning traces, filtering out visual math
+problems that a text-only model can solve without seeing the image. Standard
+Instruct SFT uses a 2:1 ratio across two epochs: first at 32K context, then
+mixing 256K and 32K inputs.[^report][^report-post]
 
-The family separates Instruct and Thinking outputs through their SFT data.
-Standard SFT starts with one epoch at 32K context, followed by a second epoch
-mixing 256K and 32K inputs. Thinking cold start data include long reasoning
-traces; some visual mathematics examples are removed if a text only model can
-solve them without seeing the image.[^report]
+Distillation then adapts the language backbone on text-only data: an off-policy
+phase trains on teacher answers, followed by an on-policy phase that minimizes
+KL divergence between teacher and student logits on the student's own generated
+sequences, giving denser feedback on states the student actually visits.[^report]
 
-Distillation then uses text only data to adapt the language backbone. Its
-off policy phase learns teacher generated answers; its on policy phase learns
-on student generated sequences with KL divergence between teacher and student
-token distributions, computed from their logits.
-This is not simply another name for SFT on fixed teacher answers.[^report]
-
-The reported reasoning RL uses **SAPO**, task specific rule or executable
-verification, approximately 30K queries, and 16 candidate responses for
-difficulty filtering. Filtering first removes queries with no successful
-flagship-model response, then excludes queries above a 90% pass rate for
-the model being trained. These are different difficulty checks. The report
-uses task format prompts rather than a separate format reward for this
-reasoning phase, plus a response-language penalty.[^report-post] General RL combines rule based and model based rewards,
-including Qwen2.5-VL-72B-Instruct or Qwen3 judges. The family also describes
-tool integrated training with answer, intermediate reasoning and tool usage
-rewards. Exact data and optimization details for every selected checkpoint
-remain incomplete; the family recipe is not a fully reproducible 8B training
-run.[^report]
+Reasoning RL uses **SAPO** with task-specific rule or executable verification on
+roughly 30K queries, filtered using 16 candidate responses per query: first
+dropping queries that the flagship model fails completely, then excluding
+queries where the target model already exceeds a 90% pass rate. This stage
+relies on task-format prompts and a response-language penalty rather than a
+separate format reward.[^report-post] General RL combines rule-based checks
+with model judges (Qwen2.5-VL-72B-Instruct or Qwen3), and tool-integrated
+training adds answer, intermediate-reasoning, and tool-usage rewards.[^report]
 
 <details>
 <summary>Why rewards need behavioral checks</summary>
@@ -281,23 +272,22 @@ not newly recomputed for each ordinary generated text token.[^artifact][^code]
 | 8B Thinking, same table | MMMU 74.1, but DocVQA 95.3. Reasoning output does not improve every task and is a separate checkpoint. |
 | DeepStack ablation, Table 12 | Average 74.7 to 76.0; InfoVQA 71.9 to 74.2; DocVQA 89.5 to 91.1; TextVQA 80.6 to 80.5. |
 
-The DeepStack ablation uses an **internal 15B-A2B model pretrained on 200B
-tokens, with no post-training**, evaluated on validation sets. It isolates a
-design in that experiment; it does not measure the released 8B model's gain.
-[^report]
+Keep each ablation's experimental scope attached to its numbers. The DeepStack
+ablation runs on an **internal 15B-A2B model pretrained on 200B tokens with no
+post-training** (evaluated on validation sets), isolating the architectural
+effect there rather than directly measuring the released 8B checkpoint.[^report]
 
-The vision-encoder comparison is also separate: report Table 11 pairs each
-encoder with the **same 1.7B language model and 1.5T training tokens**. For
-example, RLWDQA rises from 58.7 to 66.1, while some zero-shot image benchmarks
-fall. Neither this experiment nor the DeepStack ablation establishes the
-isolated contribution of interleaved positions or timestamps in the released
-8B checkpoint.[^report-ablation]
+Similarly, the vision-encoder comparison in report Table 11 pairs each encoder
+with a **1.7B language model trained on 1.5T tokens**, where RLWDQA rises from
+58.7 to 66.1 while some zero-shot image benchmarks dip. Neither ablation
+isolates interleaved M-RoPE or timestamp text inside the released 8B
+checkpoint.[^report-ablation]
 
-Long video needle retrieval uses **235B-A22B-Instruct**, one frame per second
-and dynamically controlled frame resolution. Its reported 1M context result
-uses YaRN extension beyond native training context. A salient inserted frame
-retrieval task is not proof of complete understanding of two hours of video,
-and cannot be transferred to this 8B checkpoint.[^report]
+Finally, the 1M-context long-video needle retrieval result uses
+**235B-A22B-Instruct** with YaRN extension, one frame per second, and dynamic
+frame resolution. Locating an inserted frame in that larger model is a useful
+stress test, but distinct from full two-hour video comprehension or 8B
+operating limits.[^report]
 
 ## Limitations and reusable lessons
 

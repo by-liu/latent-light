@@ -1,0 +1,103 @@
+---
+title: Mamba-3
+description: Inference-first state-space models with exponential-trapezoidal discretization, complex rotary state tracking, and MIMO matrix updates.
+lastUpdated: 2026-12-13
+---
+
+import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
+
+<ModelResources reportHref="https://arxiv.org/abs/2603.15569" modelHref="https://huggingface.co/state-spaces/mamba3-mimo-1.5b" modelName="state-spaces/mamba3-mimo-1.5b" />
+
+Mamba-3 redesigns selective state-space models from an inference-first perspective. Earlier Mamba generations focused on making recurrent training parallelizable on GPUs, leaving autoregressive decoding memory-bandwidth bound and real-valued states weak on periodic state tracking. Mamba-3 addresses both bottlenecks through three state-space primitives: exponential-trapezoidal discretization, complex-valued state transitions implemented as data-dependent rotary embeddings, and Multi-Input, Multi-Output (MIMO) matrix-multiply state updates.[^paper]
+
+## Highlights
+
+- **Second-order discretization removes the external convolution.** Exponential-trapezoidal integration blends consecutive inputs inside the recurrence itself, eliminating the separate short causal 1D convolution required in Mamba-1 and Mamba-2.[^paper]
+- **Complex state dynamics via data-dependent RoPE.** Complex eigenvalues enable oscillation and formal state tracking while folding into real-valued 2x2 rotary transforms on keys and queries, avoiding native complex-number kernels.[^paper]
+- **MIMO updates saturate decode hardware.** Raising the input-output update rank turns thin outer-product updates into denser matrix multiplications, increasing decode arithmetic intensity without enlarging the recurrent state or adding latency.[^paper]
+- **Half the state for matched perplexity.** At 1.5B scale on 100B FineWeb-Edu tokens, Mamba-3 matches Mamba-2 perplexity at half the state size and outperforms Gated DeltaNet in both SISO and MIMO configurations.[^paper][^mimo][^siso]
+
+Study scope: the March 16, 2026 Mamba-3 technical report (`arXiv:2603.15569`), the released `state-spaces` 1.5B MIMO and SISO Hugging Face checkpoints, and the `state-spaces/mamba` implementation notes. No checkpoint executed or benchmarked locally. Evidence checked December 13, 2026.
+
+## Model in numbers
+
+Representative checkpoints: **state-spaces/mamba3-mimo-1.5b** (MIMO rank 4) and **state-spaces/mamba3-siso-1.5b** (SISO rank 1), both attention-free causal language models.[^mimo][^siso]
+
+| Dimension | Mamba-3 MIMO 1.5B | Mamba-3 SISO 1.5B |
+| --- | --- | --- |
+| Parameters | ~1.50B | ~1.49B |
+| Backbone | 24 layers, model width 2,048; stacked Mamba-3 mixers and gated MLPs, no self-attention | Same 24-layer, width-2,048 attention-free stack |
+| SSM state and heads | State size 128, head dimension 64, 64 heads, 1 group | State size 128, head dimension 64, 64 heads, 1 group |
+| Update rank and chunking | MIMO rank 4, chunk size 16 | SISO rank 1, chunk size 64 |
+| Pretraining data | 100B tokens from FineWeb-Edu; Llama-3.1-8B tokenizer with tied embeddings | Same 100B FineWeb-Edu corpus and tokenizer |
+| Training context | 2,048 tokens | 2,048 tokens |
+| Training compute | Complete GPU-hours and total FLOPs not disclosed in the inspected summary | Complete GPU-hours and total FLOPs not disclosed in the inspected summary |
+| Availability | Open base weights on Hugging Face; requires `mamba_ssm` CUDA backend | Open base weights on Hugging Face; requires `mamba_ssm` CUDA backend |
+
+## Exponential-trapezoidal discretization removes the short convolution
+
+Mamba-1 and Mamba-2 rely on first-order discretization (zero-order hold or exponential-Euler), which treats the input drive as constant across each step. In practice, both architectures compensated for that coarse local mixing by placing an explicit depthwise causal 1D convolution before the SSM recurrence.[^paper]
+
+Mamba-3 upgrades the continuous-to-discrete step to a second-order **exponential-trapezoidal rule**, averaging the input contributions at both endpoints of the step interval. This produces a two-tap recurrence ([Equation (1)](#equation-1)):[^paper]
+
+<MathExpression display number="1" tex="h_t = \alpha_t h_{t-1} + \beta_t B_{t-1} x_{t-1} + \gamma_t B_t x_t" />
+
+Here <MathExpression tex="\alpha_t" /> is the step decay while <MathExpression tex="\beta_t" /> and <MathExpression tex="\gamma_t" /> are input-dependent trapezoidal weights derived from the state transition and step size <MathExpression tex="\Delta_t" />. Because [Equation (1)](#equation-1) natively combines <MathExpression tex="x_{t-1}" /> and <MathExpression tex="x_t" /> inside the state update, the recurrence performs implicit local convolution on its own. Mamba-3 therefore removes the external short causal convolution altogether without sacrificing induction or local token mixing.[^paper]
+
+## Complex state dynamics through data-dependent RoPE
+
+Real-valued diagonal SSMs have monotonic decay along each state coordinate, which limits their ability to track periodic or parity-like state transitions (such as modular arithmetic or alternating state machines). Allowing complex-valued eigenvalues fixes that expressivity gap by letting state coordinates rotate as they decay, but naive complex arithmetic adds memory traffic and complicates fused GPU scans.[^paper]
+
+Mamba-3 avoids complex kernels via an algebraic equivalence the authors call the **RoPE trick**. Each complex transition decomposes into a real scalar decay and a block-diagonal 2x2 rotation matrix <MathExpression tex="R_t" /> whose phase increment depends on the input. Through State Space Duality (SSD), cumulative rotations pull out of the recurrent state and apply directly to the input and readout projections <MathExpression tex="B_t" /> and <MathExpression tex="C_t" /> (the SSM analogues of keys and queries). That turns complex SSMs into **data-dependent Rotary Position Embeddings** running on standard real-valued hardware primitives, as summarized in [Figure 1](#figure-1).[^paper]
+
+<FocusCanvas size="wide" label="Comparison of Mamba-2 first-order real recurrence with external convolution versus Mamba-3 exponential-trapezoidal complex rotary recurrence">
+<ModelFlow id="figure-1" title="From Mamba-2 first-order SSMs to Mamba-3 second-order complex rotary dynamics" lanesJson='[{"label":"Mamba-2 (training-first SSD)","note":"First-order discretization requires an external short convolution; real transitions limit state tracking.","steps":[{"label":"External causal conv","detail":"Depthwise 1D convolution adds local token mixing and extra state"},{"label":"First-order real update","detail":"Zero-order hold / Euler step with real-valued diagonal decay"},{"label":"Readout and gate","detail":"Projects state through C and multiplies by SiLU gate"}]},{"label":"Mamba-3 (inference-first SSM)","note":"Second-order discretization and rotary complex phase stay inside real-valued fused kernels.","steps":[{"label":"Data-dependent RoPE","detail":"Cumulative 2x2 rotations applied to B and C encode complex state dynamics","accent":true},{"label":"Trapezoidal recurrence","detail":"Blends previous and current inputs inside the step, removing external conv","accent":true},{"label":"Real-valued fused scan","detail":"Preserves SSD chunked training and compact recurrent decoding"}]}]' footer="Synthesized from Mamba-3 architectural sections (arXiv:2603.15569).">
+
+**Figure 1.** Replacing external causal convolutions and real-only transitions with exponential-trapezoidal updates and data-dependent rotary phase. Original synthesis from the Mamba-3 report.[^paper]
+
+</ModelFlow>
+</FocusCanvas>
+
+## MIMO updates raise decode arithmetic intensity
+
+During autoregressive decoding, Single-Input, Single-Output (SISO) SSMs update each head's hidden state with a rank-1 outer product. On modern GPUs, that operation has very low arithmetic intensity (roughly 2.5 FLOPs per byte), so decode latency is dominated by reading and writing the recurrent state while tensor cores sit largely idle.[^paper]
+
+Mamba-3 resolves this hardware mismatch with a **Multi-Input, Multi-Output (MIMO)** formulation. Instead of rank-1 vectors, each step projects inputs and readouts with rank <MathExpression tex="R" /> (for example <MathExpression tex="R = 4" /> in `mamba3-mimo-1.5b`), turning the state update and readout into denser matrix-matrix multiplications ([Equation (2)](#equation-2)):[^paper][^mimo]
+
+<MathExpression display number="2" tex="H_t = \alpha_t H_{t-1} + \beta_t B_{t-1} X_{t-1}^{\top} + \gamma_t B_t X_t^{\top}, \qquad Y_t = C_t^{\top} H_t" />
+
+In [Equation (2)](#equation-2), <MathExpression tex="H_t \in \mathbb{R}^{N \times P}" /> retains the exact same recurrent state shape as the SISO variant, while <MathExpression tex="B_t, C_t \in \mathbb{R}^{N \times R}" /> and <MathExpression tex="X_t \in \mathbb{R}^{P \times R}" /> expand the per-step computation by a factor of <MathExpression tex="R" />. Because decode is memory-bandwidth bound, scaling arithmetic intensity linearly with <MathExpression tex="R" /> saturates tensor cores better without inflating state memory or wall-clock decode latency ([Figure 2](#figure-2)).[^paper]
+
+<FocusCanvas size="wide" label="Mamba-3 SISO rank-1 memory-bound decode versus MIMO rank-R matrix-multiply decode with identical state size">
+<ModelFlow id="figure-2" title="How MIMO raises decode arithmetic intensity at fixed state size" lanesJson='[{"label":"SISO decode (rank R = 1)","note":"Low arithmetic intensity (~2.5 FLOPs/byte) leaves tensor cores underutilized.","steps":[{"label":"Load state H","detail":"Reads N x P recurrent state from GPU HBM"},{"label":"Rank-1 outer product","detail":"Thin vector update bottlenecked by memory bandwidth"},{"label":"Write state H","detail":"Stores updated N x P state back to HBM"}]},{"label":"MIMO decode (rank R = 4)","note":"Same N x P state traffic, 4x higher compute density per byte moved.","steps":[{"label":"Load state H","detail":"Reads identical N x P recurrent state from GPU HBM"},{"label":"Rank-R matrix multiply","detail":"Denser B X^T update and C^T H readout saturate tensor cores","accent":true},{"label":"Write state H","detail":"Stores updated N x P state with negligible decode latency overhead"}]}]' footer="MIMO rank R = 4 corresponds to the released state-spaces/mamba3-mimo-1.5b checkpoint.">
+
+**Figure 2.** SISO outer-product decoding versus MIMO matrix-multiply decoding at constant recurrent state size. Original synthesis from the Mamba-3 report and MIMO 1.5B configuration.[^paper][^mimo]
+
+</ModelFlow>
+</FocusCanvas>
+
+## Controlled evidence and scaling limits
+
+Across controlled pretraining comparisons, Mamba-3 improves the accuracy-versus-state-size Pareto frontier: it matches Mamba-2 pretraining perplexity while cutting recurrent state size in half (for example, state size 64 matching Mamba-2 at state size 128).[^paper]
+
+At the 1.5B parameter scale trained on 100B FineWeb-Edu tokens, the authors report that Mamba-3 SISO improves average downstream accuracy by **0.6 percentage points** over Gated DeltaNet, and switching to the MIMO variant adds another **1.2 percentage points** (**1.8 percentage points total**) without penalizing decode latency.[^paper]
+
+Keep the scope of those results in view:
+
+- **Base checkpoints at 2,048 context.** The released `state-spaces` checkpoints are 1.5B base language models trained on 100B tokens at 2,048-token context length, not long-context instruction-tuned assistants.[^mimo][^siso]
+- **Fixed state remains lossy.** Better discretization, rotary complex dynamics, and MIMO updates make each byte of recurrent state more expressive, but an attention-free SSM still compresses history into fixed memory rather than performing exact key-value lookup over arbitrary past tokens.[^paper]
+- **Kernel dependence.** Realizing MIMO's latency-neutral decode gains requires fused CUDA kernels from `mamba_ssm` rather than naive PyTorch loops.[^mimo][^code]
+
+## Lessons and related models
+
+**Optimize for decode arithmetic intensity, not FLOP count alone.** On bandwidth-limited accelerators, adding structured matrix-multiply work (MIMO) inside an already memory-bound state load can improve quality almost for free in wall-clock latency.
+
+**Replace ad-hoc layers with principled discretization.** Moving from first-order Euler to second-order exponential-trapezoidal integration eliminates the external short convolution while improving recurrence expressivity.
+
+Compare [Mamba](/architectures/models/mamba/) for the original selective SSM foundation, [Kimi Linear](/architectures/models/kimi-linear/) for gated delta-rule hybrids that pair linear memory with full attention, and [MiniMax M3](/architectures/models/minimax-m3/) for exact sparse block retrieval over a growing KV cache.
+
+[^paper]: Lahoti, Li, Chen, Wang, Bick, Kolter, Dao, and Gu. [Mamba-3: Improved Sequence Modeling using State Space Principles](https://arxiv.org/abs/2603.15569), March 16, 2026. Exponential-trapezoidal discretization, complex RoPE equivalence, MIMO formulation, state-size Pareto comparisons, and 1.5B benchmarks.
+[^mimo]: State Spaces. [state-spaces/mamba3-mimo-1.5b](https://huggingface.co/state-spaces/mamba3-mimo-1.5b), model card and configuration (1.50B parameters, 24 layers, width 2,048, state size 128, MIMO rank 4, 100B FineWeb-Edu tokens). Inspected December 13, 2026.
+[^siso]: State Spaces. [state-spaces/mamba3-siso-1.5b](https://huggingface.co/state-spaces/mamba3-siso-1.5b), model card and configuration (1.49B parameters, 24 layers, width 2,048, state size 128, chunk size 64, 100B FineWeb-Edu tokens). Inspected December 13, 2026.
+[^code]: State Spaces. [Official Mamba repository](https://github.com/state-spaces/mamba), `mamba_ssm` CUDA backend and `MambaLMHeadModel` integration notes. Inspected December 13, 2026.

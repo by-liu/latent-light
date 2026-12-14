@@ -69,6 +69,7 @@ const nimbusConfig = defineNimbusConfig({
             { label: "Mistral", collapsed: true, items: [
               { label: "Mistral 7B", link: "/architectures/models/mistral-7b/" },
               { label: "Mixtral 8x7B", link: "/architectures/models/mixtral/" },
+              { label: "Mistral Large 4", link: "/architectures/models/mistral-large-4/" },
             ] },
             { label: "DeepSeek", collapsed: true, items: [
               { label: "DeepSeek-V2", link: "/architectures/models/deepseek-v2/" },
@@ -82,6 +83,7 @@ const nimbusConfig = defineNimbusConfig({
               { label: "Qwen2.5 1M", link: "/architectures/models/qwen2-5-1m/" },
               { label: "Qwen3", link: "/architectures/models/qwen3/" },
               { label: "Qwen3.8 Flash Next", link: "/architectures/models/qwen3-8-flash-next/" },
+              { label: "Qwen4", link: "/architectures/models/qwen4/" },
               { label: "Qwen2-VL", link: "/architectures/models/qwen2-vl/" },
               { label: "Qwen2.5-VL", link: "/architectures/models/qwen2-5-vl/" },
               { label: "Qwen3-VL", link: "/architectures/models/qwen3-vl/" },
@@ -92,6 +94,7 @@ const nimbusConfig = defineNimbusConfig({
               { label: "GLM-4.5", link: "/architectures/models/glm-4-5/" },
               { label: "GLM-4V", link: "/architectures/models/glm-4-v/" },
               { label: "GLM-5", link: "/architectures/models/glm-5/" },
+              { label: "GLM-5.2 / 5.4", link: "/architectures/models/glm-5-4/" },
             ] },
             { label: "Kimi", collapsed: true, items: [
               { label: "Kimi K2", link: "/architectures/models/kimi-k2/" },
@@ -104,7 +107,15 @@ const nimbusConfig = defineNimbusConfig({
               { label: "MiniMax M2 Series", link: "/architectures/models/minimax-m2/" },
               { label: "MiniMax M3 / MSA", link: "/architectures/models/minimax-m3/" },
             ] },
-            { label: "Mamba", link: "/architectures/models/mamba/" },
+            { label: "Inkling 2", link: "/architectures/models/inkling-2/" },
+            { label: "Hy4 Flash", link: "/architectures/models/hy4-flash/" },
+            { label: "Muse Spark Open", link: "/architectures/models/muse-spark/" },
+            { label: "Amazon Ergo", link: "/architectures/models/amazon-ergo/" },
+            { label: "Nemotron 3.5", link: "/architectures/models/nemotron-3-5/" },
+            { label: "Mamba", collapsed: true, items: [
+              { label: "Mamba", link: "/architectures/models/mamba/" },
+              { label: "Mamba-3", link: "/architectures/models/mamba-3/" },
+            ] },
             { label: "CLIP", link: "/architectures/models/clip/" },
             { label: "BLIP-2", link: "/architectures/models/blip-2/" },
             { label: "LLaVA / 1.5", link: "/architectures/models/llava/" },

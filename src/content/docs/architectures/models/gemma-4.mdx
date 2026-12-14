@@ -1,7 +1,7 @@
 ---
 title: Gemma 4
 description: Dense and expert variants, encoder-free multimodality, shared KV representations and a cache-aware speculative drafter.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -97,11 +97,16 @@ The 31B configuration enables key/value representation sharing, uses a 25% rotar
 
 In the inspected implementation, the value representation is taken from the key projection **before** key normalization and RoPE. Key and value branches then undergo their own transformations. A global query reads position-bearing keys while retrieving differently transformed values. Consequently, the report shorthand “values=keys” must not be interpreted as equality of the final cached arrays.[^code]
 
-For an ideal specialized cache, a shared base vector plus a rotated p-fraction can replace two full-width vectors. The derived dimension ratio is:[^report][^config]
+For an ideal specialized cache, storing one shared base vector plus a rotated
+<MathExpression tex="p" />-fraction replaces two full-width vectors, yielding
+[Equation (1)](#equation-1):[^report][^config]
 
 <MathExpression display number="1" tex="\frac{d+pd}{2d}=\frac{1+p}{2}=0.625\quad\text{for }p=0.25" />
 
-This explains a 37.5% **global representation** reduction under those assumptions. It is not a 37.5% reduction of total serving memory. The inspected general cache still receives separate transformed keys and values; this study does not demonstrate that the backend implements the ideal packed storage. Weight memory, local layers, batch size and allocation remain separate costs.[^code]
+Under those assumptions, [Equation (1)](#equation-1) cuts global KV
+representation size by **37.5%** (though total serving VRAM still depends on
+weights, local layers, batch size, and whether the backend implements packed
+storage rather than separate transformed K/V arrays).[^code]
 
 For multimodal prefill, the inspected mask also distinguishes layer types: global layers remain causal; local layers combine the sliding window with an allowance for bidirectional communication inside the same visual block. The block allowance must not override the window boundary. This is an implementation observation, not a newly inferred original training recipe.[^code]
 

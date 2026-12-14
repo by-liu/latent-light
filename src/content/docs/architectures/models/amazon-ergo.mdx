@@ -1,0 +1,101 @@
+---
+title: Amazon Ergo
+description: A 1.1T-total, 55B-active open-weights MoE built for long-horizon coding agents, 1M context, and AWS Trainium co-design.
+lastUpdated: 2026-12-13
+---
+
+import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
+
+<ModelResources reportHref="https://www.aboutamazon.com/news/aws/introducing-amazon-ergo" modelHref="https://huggingface.co/Amazon-FMR/Ergo" modelName="Amazon-FMR/Ergo" />
+
+Amazon Ergo is Amazon Frontier Model Research's first frontier open-weights release, launched on December 1, 2026 at AWS re:Invent.[^announcement] Rather than chasing a general-purpose chat benchmark alone, Ergo pairs a 1.1-trillion-parameter Mixture-of-Experts backbone with a 3:1 sliding-window attention layout, always-on reasoning traces, and hardware co-design targeting AWS Trainium3 so autonomous coding and enterprise tool-use agents can iterate quickly over million-token workspaces.[^card][^announcement]
+
+## Highlights
+
+- **Sparse scale for long-horizon agency.** Ergo holds 1.1T total parameters across 256 routed experts (top-8 active per token) plus 1 shared expert, activating roughly 55B parameters per token across 64 layers.[^card][^specs]
+- **Hybrid SWA-512 and global NoPE attention.** Three out of every four layers use a 512-token sliding window with RoPE, while every fourth layer attends globally without positional embeddings (NoPE), bounding KV-cache growth across its 1M-token context window.[^specs][^vllm]
+- **Hardware-aware serving from MXFP4 to Trainium3SR.** Open weights ship in MXFP4, MXFP8, and BF16 with day-one vLLM and SGLang support, while managed Bedrock serving uses Trainium3 and an SRAM-assisted Trainium3SR decode preview to push output throughput past 400 to 2,200 tokens per second.[^card][^announcement]
+
+For systems builders, Ergo is a case study in co-designing sparse routing, narrow sliding windows, and disaggregated prefill-decode hardware around multi-step agent loops rather than single-turn chat latency.
+
+Study scope: the **Amazon Ergo** (`Amazon-FMR/Ergo`) 1.0 release announced December 1, 2026, covering the MXFP4, MXFP8, and BF16 open-weights repositories and public AWS announcement documentation. Public model cards, configuration reports, serving notes, and benchmark tables inspected; no weights downloaded or inference executed. Evidence checked December 13, 2026.
+
+## Model in numbers
+
+| Dimension | Value and scope |
+| --- | --- |
+| Parameters | 1.1T total; approximately 55B active per token across 256 routed experts (top-8) plus 1 shared expert.[^card][^specs] |
+| Depth and width | 64 Transformer layers; hidden size 8,192; 64 query heads, 8 KV heads, head dimension 128.[^specs] |
+| Attention mix | 3:1 hybrid layout: 48 layers of 512-token sliding-window attention (RoPE) and 16 global layers (NoPE).[^specs][^vllm] |
+| Context and output | 1,048,576-token (1M) input context window; 131,072-token (128K) maximum output generation; vocabulary size 262,144.[^card][^vllm] |
+| Released precisions | MXFP4 (`Amazon-FMR/Ergo`), MXFP8 (`Amazon-FMR/Ergo-mxfp8`), and BF16 (`Amazon-FMR/Ergo-bf16`).[^card] |
+| License and cutoff | Amazon Ergo Open-Weights License (permissive download, modification, and self-hosting, with commercial MaaS thresholds); knowledge cutoff June 2026.[^card] |
+| Training ledger | Pretraining token count, exact cluster size, FLOPs budget, and full post-training reward datasets are undisclosed.[^announcement] |
+
+## Architecture and one token's path
+
+Every token entering Amazon Ergo passes through a 64-layer residual stack with hidden width 8,192 and a 262,144-token vocabulary.[^specs][^vllm] Inside each block, attention and feed-forward capacity are split along two complementary axes: local-versus-global sequence mixing, and shared-versus-routed MoE computation.
+
+[Figure 1](#figure-1) traces how one token moves through Ergo's repeating four-layer cycle and sparse MoE feed-forward block.[^specs][^vllm]
+
+<FocusCanvas size="wide" label="Amazon Ergo repeating four-layer hybrid attention cycle and 256-expert sparse MoE routing">
+<ModelFlow id="figure-1" title="Amazon Ergo: 3:1 sliding-window attention and 55B-active MoE path" lanesJson='[{"label":"Repeating 4-layer attention rhythm (x16 cycles = 64 layers)","note":"Three local SWA-512 layers handle nearby syntax and code structure, while every fourth layer attends globally across up to 1M tokens without RoPE.","steps":[{"label":"Layers 1 to 3: SWA-512","detail":"GQA (64 Q / 8 KV heads, dim 128) with RoPE over a 512-token local window"},{"label":"Layer 4: Global NoPE","detail":"Full-context GQA (64 Q / 8 KV heads, dim 128) with no positional encoding for long-range recall","accent":true}]},{"label":"Sparse MoE block per layer","note":"Combining one always-active shared expert with top-8 routing over 256 specialists keeps active compute near 55B while holding 1.1T total capacity.","steps":[{"label":"Token router","detail":"Scores 256 routed experts per token from the 8,192-wide hidden state"},{"label":"Top-8 routed + 1 shared","detail":"Runs 8 selected specialists in parallel with 1 always-on shared expert","accent":true},{"label":"Residual merge","detail":"Sums weighted expert outputs back into the 8,192-wide stream"}]}]' footer="Layer counts, head geometry, and 3:1 SWA-512/NoPE layout reflect published Amazon-FMR/Ergo configuration metadata.">
+
+**Figure 1.** One token's path through Amazon Ergo's 3:1 sliding-window attention cycle and 256-expert MoE layer. Original synthesis from public model configuration and serving documentation.[^specs][^vllm]
+
+</ModelFlow>
+</FocusCanvas>
+
+The 3:1 attention ratio is a deliberate memory contract. In a standard 64-layer GQA decoder with 8 KV heads and head dimension 128, every layer must store keys and values for the entire prompt. By capping 48 of the 64 layers to a 512-token sliding window, Ergo leaves only 16 global layers whose KV cache grows linearly with prompt length. For sequence length <MathExpression tex="n" />, batch one, BF16 keys and values, and no cache quantization, [Equation (1)](#equation-1) computes the ideal KV-cache footprint:[^specs]
+
+<MathExpression display number="1" tex="M_{\mathrm{KV}}(n)=2\times8\times128\times2\times\bigl(16n+48\min(n,512)\bigr)=65{,}536n+196{,}608\min(n,512)\quad\text{bytes}" />
+
+Each layer costs 4,096 bytes per token (keys and values, 8 KV heads, width 128, 2 bytes in BF16). At the full 1,048,576-token window, the 16 global layers require exactly **64 GiB** while all 48 sliding-window layers combined require just **96 MiB**, cutting persistent KV storage to roughly one quarter of an equivalent all-global 64-layer GQA stack before allocator overhead.
+
+## Always-on reasoning and heterogeneous post-training
+
+Unlike models that bolt on an optional chain-of-thought mode, Ergo is built with an always-on reasoning trace.[^specs] Serving interfaces separate internal deliberation (`reasoning_content`) from the user-facing answer or tool invocation (`content`), giving coding harnesses a structured boundary between planning and action.[^specs]
+
+Amazon describes a split hardware training pipeline: pretraining ran on large AWS GPU clusters with fault-tolerant, bitwise-deterministic checkpoints, while post-training spanned a heterogeneous fleet that included AWS Trainium accelerators.[^announcement] Full pretraining token counts, SFT mixture ratios, and reinforcement-learning reward specifications are not disclosed. For external teams adapting Ergo after release, ecosystem frameworks including NVIDIA NeMo RL (GRPO), SkyRL on vLLM, and Miles on SGLang added early LoRA and RL post-training paths.[^rl-ecosystem]
+
+## Trainium co-design and disaggregated serving
+
+Long-horizon software agents spend most of their wall-clock time waiting for sequential decode steps across dozens of repository edits and test runs. Ergo's serving story splits cleanly into two paths: open-weights self-hosting and Trainium-accelerated Bedrock inference.
+
+[Figure 2](#figure-2) contrasts how Ergo's weights map onto standard GPU clusters versus AWS's Trainium3 and Trainium3SR disaggregated architecture.[^card][^announcement]
+
+<FocusCanvas size="wide" label="Amazon Ergo deployment paths: open-weights GPU serving vs AWS Trainium3 and Trainium3SR disaggregated inference">
+<ModelFlow id="figure-2" title="Amazon Ergo deployment: open weights and Trainium3SR disaggregation" lanesJson='[{"label":"Self-hosted open weights","note":"MXFP4 and MXFP8 checkpoints reduce memory bandwidth pressure so multi-GPU nodes can host 1.1T weights via vLLM or SGLang.","steps":[{"label":"Checkpoint selection","detail":"MXFP4 default, MXFP8, or BF16 weights under Amazon Ergo Open-Weights License"},{"label":"Inference engine","detail":"vLLM or SGLang serving with native SWA-512 cache management and separated reasoning_content"},{"label":"Custom adaptation","detail":"SageMaker AI, NeMo RL, SkyRL, or Miles fine-tuning and RL"}]},{"label":"Managed Bedrock on Trainium3 / Trainium3SR","note":"Separating compute-heavy prompt prefill from bandwidth-bound token decode targets interactive multi-step coding loops.","steps":[{"label":"Prefill on Trainium3","detail":"Processes long repository contexts up to 1M tokens; standard Bedrock serving exceeds 400 tok/s"},{"label":"SRAM decode (Trainium3SR)","detail":"Limited-preview SRAM companion chip accelerates token-by-token MoE decode up to 2,200 tok/s","accent":true},{"label":"Enterprise boundary","detail":"Zero-data-retention and zero-operator-access Bedrock controls"}]}]' footer="Throughput figures (400+ tok/s on Trainium3; up to 2,200 tok/s in Trainium3SR Turbo preview) are vendor-reported AWS launch numbers.">
+
+**Figure 2.** Open-weights self-hosting alongside AWS Trainium3 and Trainium3SR disaggregated serving for Amazon Ergo. Original synthesis from launch announcements and model cards.[^card][^announcement]
+
+</ModelFlow>
+</FocusCanvas>
+
+The Trainium3SR preview illustrates why MoE decode is memory-bandwidth bound: reading 55B active parameters per token from HBM limits single-stream speed, whereas staging active weights on high-bandwidth SRAM lets a single agent trajectory run several times faster. Those throughput numbers are vendor-reported launch figures and have not been benchmarked independently here.[^announcement]
+
+## Evidence and counterevidence
+
+These figures are author-reported under Amazon's launch evaluation harnesses rather than independent measurements made here.[^announcement][^benchmarks]
+
+| Benchmark | Amazon Ergo | Scope and notes |
+| --- | --- | --- |
+| DeepSWE | 74.2% (pass@1) | Long-horizon software engineering; reported near the top of open-weights models.[^announcement][^benchmarks] |
+| AutomationBench-AA | 70.0% | Multi-step cross-application business workflows; Amazon also published an audit flagging verification and instruction defects in public tasks.[^benchmarks] |
+| Terminal-Bench 4.0 | 46.2% | Autonomous terminal execution and multi-turn tool interaction.[^announcement] |
+
+Two caveats matter when interpreting these scores. First, Ergo's evaluation emphasis is heavily tilted toward coding, terminal execution, and enterprise tool use rather than broad multimodal or creative writing suites. Second, because Amazon simultaneously audited defects in AutomationBench tasks, cross-paper comparisons on un-audited splits should be treated cautiously.[^benchmarks]
+
+## Limits and transferable lessons
+
+Ergo leaves major parts of its training recipe undisclosed: total pretraining tokens, data provenance, compute spend, and the exact reinforcement-learning reward pipeline are not public.[^announcement] Its custom Amazon Ergo Open-Weights License is permissive for self-hosting and fine-tuning, but it is not an OSI-approved license like Apache-2.0 and includes specific thresholds for commercial Model-as-a-Service providers.[^card]
+
+Even with those boundaries, the architectural lesson is crisp. Combining a 3:1 SWA-512 and global NoPE attention mix with 55B-active MoE routing and MXFP4 weights shows how frontier labs are optimizing specifically for million-token, multi-turn agent loops, where KV-cache size and decode throughput matter as much as raw parameter count.
+
+[^announcement]: Amazon. [Introducing Amazon Ergo: A fast, cost-effective open-weights model](https://www.aboutamazon.com/news/aws/introducing-amazon-ergo), December 1, 2026. Covers launch date, coding/agent benchmarks, GPU pretraining, Trainium post-training, and Trainium3 / Trainium3SR throughput figures.
+[^card]: Amazon Frontier Model Research. [Amazon-FMR/Ergo model card on Hugging Face](https://huggingface.co/Amazon-FMR/Ergo), released December 1, 2026. Covers MXFP4/MXFP8/BF16 checkpoints, 1.1T/55B parameters, 1M context, 128K max output, June 2026 knowledge cutoff, and Amazon Ergo Open-Weights License.
+[^specs]: Public configuration and architecture summaries for `Amazon-FMR/Ergo`, inspected December 13, 2026: 64 layers, hidden size 8,192, 64 query heads, 8 KV heads, head dimension 128, 256 routed experts (top-8) plus 1 shared expert, 3:1 SWA-512 / global NoPE layout, and separated `reasoning_content`.
+[^vllm]: vLLM and SGLang day-one serving documentation for Amazon Ergo, noting 262,144 vocabulary size, 3:1 SWA-512 (RoPE) to global (NoPE) attention layers, and MXFP4/MXFP8 serving support.
+[^benchmarks]: Amazon Science and AWS launch evaluation notes on DeepSWE (74.2%), AutomationBench-AA (70.0% and accompanying benchmark quality audit), and Terminal-Bench 4.0 (46.2%).
+[^rl-ecosystem]: Ecosystem post-training notes for Amazon Ergo, including early-access GRPO support in NVIDIA NeMo RL and LoRA RL integration in SkyRL (vLLM) and Miles (SGLang).

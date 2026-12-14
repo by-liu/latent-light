@@ -1,7 +1,7 @@
 ---
 title: Qwen3
 description: How one model combines thinking and direct answering, with sparse capacity and teacher guided training.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -33,15 +33,34 @@ Study scope: original April/May 2025 family and **Qwen3-235B-A22B**, not the sep
 
 ## Architecture
 
-The flagship has 94 layers, a 4,096 wide residual stream, 64 query heads and four KV heads, with head width 128. RMS normalization on queries and keys helps stabilize attention. RoPE supplies positions; expert SwiGLU FFNs operate after attention with normalized residual paths. The output head is untied.[^config][^code]
+To scale a 94-layer flagship without letting attention cache memory or training
+instability dominate, Qwen3-235B-A22B pairs a relatively compact 4,096-wide
+residual stream with aggressive 16:1 grouped-query attention and query-key
+normalization. Each layer uses 64 query heads sharing four KV heads of width
+128, omits QKV biases, applies RMS normalization to queries and keys before
+RoPE, and follows attention with a sparse SwiGLU MoE block and an untied output
+head.[^config][^code]
 
-GQA reduces retained history relative to storing separate KV states for all 64 heads. It does not use MLA's joint content latent. The inspected Transformers path normalizes Q and K, applies RoPE, updates the KV cache, then calls the selected attention backend. Router softmax scores select eight experts, renormalize their weights, and sum the corresponding expert outputs. The reported training adds a global batch load balancing auxiliary loss, rather than forcing each sequence to use experts uniformly. QKV projections omit biases. The report describes 151,669 tokenizer vocabulary entries; the config allocates 151,936 output slots, a different artifact count.[^code][^pretraining][^config]
+Aggressive GQA keeps the KV cache far smaller than 64-head MHA without adopting
+MLA's joint latent compression. Inside the MoE block, a softmax router selects
+eight of 128 experts per token, renormalizes their weights, and sums their
+outputs (with no shared expert). During training, a global-batch load-balancing
+auxiliary loss spreads traffic across experts at the batch level while still
+allowing individual sequences to specialize. Note a small artifact detail: the
+report cites 151,669 tokenizer vocabulary entries, whereas the model config
+allocates 151,936 output slots for hardware alignment.[^code][^pretraining][^config]
 
-For one batch item, an ideal KV element count across all layers gives:[^config]
+Sparse expert routing keeps per-token FFN compute low, yet every generated or
+prefilled token still writes keys and values across all 94 layers. For a single
+sequence of length <MathExpression tex="n" />, [Equation (1)](#equation-1)
+counts the total retained KV elements across keys and values, four KV heads,
+head width 128, and 94 layers:[^config]
 
 <MathExpression display number="1" tex="N_{\mathrm{KV}}=2\times4\times128\times94\times n=96{,}256n\quad\text{elements}" />
 
-This local derivation uses sequence length <MathExpression tex="n" />, keys and values, four KV heads, and 94 layers. Bytes, allocator overhead, quantized formats, and backend metadata are separate. Low active expert count does not remove this sequence dependent cache.
+Converting the element count in [Equation (1)](#equation-1) to serving memory
+further depends on precision (such as BF16 vs FP8), allocator fragmentation,
+and backend metadata.
 
 ## Data and training
 
@@ -53,7 +72,11 @@ Pretraining has three distinct exposures, not one uniform 36T mixture:[^pretrain
 | Reasoning intensive | Approximately 5T additional tokens at 4K, with more STEM, mathematics and code. |
 | Long context | Hundreds of billions of tokens at 32K; 75% of the long context corpus is 16K–32K text and 25% is 4K–16K text. |
 
-Qwen2.5-VL extracts text from documents; Qwen2.5 refines it, and specialized math/code models supply synthetic material. Proxy models test annotated data mixtures. This is a text model trained partly on text obtained from visual documents, not the separate Qwen3-VL network.[^pretraining]
+Qwen2.5-VL extracts text from documents, Qwen2.5 refines it, and specialized
+math and code models supply synthetic material, with proxy models guiding data
+mixtures. Qwen3 itself remains a text-only decoder; vision models participate
+only upstream in the data pipeline (distinct from the multimodal Qwen3-VL
+family).[^pretraining]
 
 Long context training changes the RoPE base from 10,000 to 1,000,000 using adjusted base frequency. Reported 128K operation additionally uses YaRN and Dual Chunk Attention. Training the base, scaling positions, and choosing a compatible attention backend are separate steps.[^pretraining]
 
@@ -71,19 +94,35 @@ Long context training changes the RoPE base from 10,000 to 1,000,000 using adjus
 </SourceFigure>
 </FocusCanvas>
 
-The upper path in [Figure 1](#figure-1) develops the flagship policies. The
-lower path transfers their behavior to smaller models; it does not claim every
-small checkpoint independently repeats all four flagship stages. Thinking
-and direct answering remain behaviors of the same deployed network, not two
-decoder architectures.[^report]
+The upper path in [Figure 1](#figure-1) builds the flagship policies through
+four stages, while the lower path transfers those policies to smaller models
+via distillation rather than repeating the full flagship RL pipeline at every
+size. In both cases, thinking and direct answering live inside the same weights
+as learned behaviors controlled by prompt formatting.[^report]
 
-Cold start examples are filtered for verifiability, difficulty, correctness, readability, and overlap with held out validation items. Reasoning RL uses GRPO on the 3,995 query/verifier pairs, chosen to be difficult, learnable, diverse and disjoint from cold start data. The report describes entropy control and reuse of some off policy samples, but does not supply every coefficient needed to reconstruct that optimizer. Reward construction and optimizer choices belong to training; `/think` is only a learned instruction or template choice at inference.[^report]
+Cold-start examples are filtered for verifiability, difficulty, correctness,
+readability, and validation overlap. Reasoning RL then applies GRPO on the
+3,995 query-verifier pairs, chosen to be difficult, learnable, diverse, and
+disjoint from cold-start data. The report notes entropy control and selective
+reuse of off-policy samples, though it omits exact optimizer coefficients. At
+inference, `/think` simply invokes the mode learned during post-training.[^report]
 
-Mode fusion uses rejection sampled thinking examples plus direct answers across general tasks. Nonthinking examples preserve an empty thinking block for consistent formatting. General RL combines three different signals: rules, Qwen2.5-72B-Instruct judging with a reference answer, and a learned preference reward model without a reference. Tool rollouts receive real environment execution feedback, not merely plausible simulated observations. These sources cover more than 20 categories but have different failure modes.[^posttraining]
+Mode fusion blends rejection-sampled thinking traces with direct answers across
+general tasks, keeping an empty thinking block on nonthinking examples so both
+modes share one template. General RL then combines three feedback sources
+covering more than 20 categories: rule-based checks, Qwen2.5-72B-Instruct
+judging against reference answers, and a learned preference reward model for
+open-ended queries. Tool rollouts receive real environment execution feedback
+rather than simulated observations.[^posttraining]
 
 ## Strong to weak distillation
 
-Smaller models first learn from teacher responses in both modes. During on policy distillation, the student generates its own continuation and receives teacher logit supervision on that continuation, minimizing a KL divergence. The teacher is Qwen3-32B or Qwen3-235B-A22B. The report specifies matching logits with a KL objective, but not its direction or all loss coefficients; those details must not be invented. The rationale is to supervise states visited by the student rather than only teacher trajectories.[^distillation]
+Smaller models first learn from teacher responses in both modes (off-policy),
+then shift to on-policy distillation: the student generates its own
+continuation and receives token-level logit supervision from a stronger teacher
+(Qwen3-32B or Qwen3-235B-A22B) via a KL objective. Supervising the student's
+own trajectories corrects exposure bias on states the student actually visits.
+The report does not specify the KL direction or full loss weights.[^distillation]
 
 <FocusCanvas label="The student generates a prefix; both teacher and student score the same prefix; token distribution matching updates only the student" size="figure">
 <SourceFigure id="figure-2" src="/figures/model-studies/qwen3/on-policy-distillation.svg" alt="The student generates a prefix; both teacher and student score the same prefix; token distribution matching updates only the student" minWidth={640}>
@@ -97,25 +136,55 @@ Smaller models first learn from teacher responses in both modes. During on polic
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 2](#figure-2) shows the important fork: both policies receive the same student generated prefix, but only the student supplies the next sampled token and receives the update. Teacher logits give denser supervision than a single scalar answer reward. This is a training arrangement, not two networks used for every deployed answer.[^distillation]
+[Figure 2](#figure-2) highlights the key asymmetry: both networks score the
+same student-generated prefix, while only the student samples the next token
+and receives gradient updates. Teacher logits provide dense per-token guidance
+rather than a single end-of-sequence scalar reward, and the teacher is only
+needed during training.[^distillation]
 
-The report's eight billion parameter comparison starts both branches from the same off policy distilled checkpoint. On policy distillation uses 1,800 GPU hours versus 17,920 for the compared RL procedure, with AIME 2024 pass@1 of 74.4 versus 67.6. The roughly tenfold compute difference is specific to those math/code experiments, their teachers, and their measurement boundary.[^report]
+In the report's 8B comparison starting from the same off-policy distilled
+checkpoint, on-policy distillation reaches 74.4 AIME 2024 pass@1 in 1,800 GPU
+hours, versus 67.6 in 17,920 GPU hours for the compared RL run. That roughly
+tenfold efficiency gain holds under the report's math and code setup with a
+strong pre-existing teacher.[^report]
 
 ## Inference control
 
-The original tokenizer supports `enable_thinking=False` by opening an empty thinking block, while `/think` and `/no_think` can provide softer conversational instructions. The template also serializes tool descriptions, calls, and returned results; an external executor must actually run tools.[^template]
+The original tokenizer supports `enable_thinking=False` by inserting an empty
+thinking block, while `/think` and `/no_think` provide softer conversational
+cues. The chat template also serializes tool descriptions, calls, and returned
+results, relying on an external executor to run the tools.[^template]
 
-The authors describe intermediate budget handling as emerging from mode fusion, rather than explicit training for every possible budget. The report's thinking budget method interrupts the thinking sequence and inserts a stop thinking instruction before continuing the answer. A generic maximum output length is not automatically the same control: it may cut off the answer entirely. Preserving the intended template and reasoning boundaries matters for reproducible comparisons.[^report]
+Intermediate thinking-budget control emerges from mode fusion rather than
+explicit training at every token cap. To enforce a budget, the report
+interrupts the thinking trace at the limit and inserts a stop-thinking
+instruction so the model still produces a complete final answer (unlike a plain
+max-tokens cap that truncates mid-thought). Preserving the intended template
+and reasoning boundaries is essential for reproducible comparisons.[^report]
 
-YaRN and the appropriate backend setup enable longer context than the unscaled config. A reported 128K score should therefore not be presented as evidence that any default loader accepts and uses 128K well.[^report][^config]
+Because default loaders respect the unscaled 40,960-token config, reproducing
+reported 128K scores requires explicitly enabling YaRN and a compatible
+attention backend.[^report][^config]
 
 ## Evidence and tradeoffs
 
-The flagship reasoning RL experiment raises AIME 2024 from 70.1 to 85.1 over 170 reported training steps. This is a stage specific result under the report's protocol, not proof that its small set of prompts alone explains all final capabilities.[^report]
+During the flagship reasoning RL stage, AIME 2024 climbs from 70.1 to 85.1 over
+170 training steps, showing how quickly RL sharpens a strong cold-start policy
+even on a compact prompt set.[^report]
 
-Table 22 supplies a further tradeoff in the **32B dense** model, not an isolated flagship ablation. From reasoning RL through mode fusion and general RL, AIME 2024 decreases from 83.8 to 81.9 to 81.4, while ThinkFollow rises from 88.7 after mode fusion to 98.9 after general RL. More versatile instruction behavior can cost a little specialized reasoning performance.[^tradeoffs]
+Broadening a reasoning specialist into a dual-mode assistant carries a small
+accuracy cost. In Table 22's **32B dense** stage comparison (note that this
+ablation is on 32B dense rather than the 235B flagship), moving from reasoning
+RL through mode fusion and general RL nudges AIME 2024 from 83.8 to 81.9 to
+81.4, while ThinkFollow climbs from 88.7 after mode fusion to 98.9 after
+general RL.[^tradeoffs]
 
-The long context appendix is an important counterpoint to “more thinking is always better.” At 128K, flagship RULER is 90.6 in nonthinking mode and 86.0 in thinking mode, using YaRN factor four and an 8,192 thinking token budget. The authors hypothesize that additional reasoning can interfere with retrieval; the result is measured, the explanation is a hypothesis.[^report]
+Long-context retrieval adds a useful counterpoint to assuming more thinking is
+always better. At 128K with YaRN factor four and an 8,192-token thinking
+budget, flagship RULER scores 90.6 in nonthinking mode versus 86.0 in thinking
+mode. The authors hypothesize that extended reasoning traces can interfere with
+pure retrieval; the score gap is measured, while the mechanism remains a
+hypothesis.[^report]
 
 Many training mixture and full optimization details remain undisclosed. Eight selected experts still require a large stored weight pool and communication in distributed serving. Original Qwen3 weights use Apache 2.0, but the full training data and internal reward system are not made open by that license.[^license][^repo]
 

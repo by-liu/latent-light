@@ -1,7 +1,7 @@
 ---
 title: GLM-5
 description: How content selected attention and asynchronous reinforcement learning support long agent workflows.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -16,27 +16,27 @@ GLM-5 is designed for work that unfolds over many actions: inspect a codebase, t
 
 - **Select where attention spends computation.** DeepSeek Sparse Attention, or DSA, adds a content indexer that selects a subset of past positions for the main attention operation.[^report][^config]
 - **Decouple rollout generation from learning.** Agent trajectories can be collected while the learner updates, with token identity, policy lag and probability mismatch handled explicitly.[^report]
-- **Keep the model and agent system separate.** Preserved thinking, tools, context management and environments affect long horizon results; weights alone are not the complete agent.[^report]
+- **Keep the model and agent system separate.** Preserved thinking, tools, context management and environments shape long-horizon results alongside the weights.[^report]
 
-This makes GLM-5 worth studying as a bridge between efficient architectures and agent training systems. It is not evidence that larger weights alone cause reliable software engineering, or that every published agent result follows from a default chat call.[^report]
+Taken together, GLM-5 bridges sparse architecture design and asynchronous agent infrastructure, showing how long-horizon coding reliability depends on both the model weights and the surrounding harness.[^report]
 
 Study scope: original February 2026 GLM-5 report and appendix, BF16 GLM-5 artifact, tokenizer metadata, official repository and license. Later GLM-5.1 to 5.3 variants are excluded. No checkpoint executed. Evidence checked October 10, 2026.
 
 ## Model in numbers
 
-Representative checkpoint: **zai-org/GLM-5**, not GLM-5-FP8 or a later generation.
+Representative checkpoint: **zai-org/GLM-5** (BF16 release, distinct from GLM-5-FP8 or later variants). Scaling to 744B total parameters while keeping only 40B active per token relies on both fine-grained MoE routing and sparse long-context attention.
 
 | Dimension | Value and scope |
 | --- | --- |
-| Parameters | 744B total and 40B active in the report's convention: includes MTP parameters but excludes embeddings and output layer.[^report] |
-| Base training | 28.5T processed tokens across pretraining and mid training; not 28.5T unique source tokens.[^report] |
-| Agent data | More than 10K real SWE environments in the disclosed agent training expansion; a full count of all SFT examples and RL trajectories is undisclosed.[^report] |
-| Compute | Full GLM-5 accelerator hours, FLOPs and project cost undisclosed. Reported attention reductions are stage and workload specific, not a complete training cost ledger.[^report] |
-| Context | Mid training progresses through 32K, 128K and 200K; SFT and the released config support 202,752 positions. Selected long context comparisons run at 128K.[^report][^config] |
+| Parameters | 744B total and 40B active (includes MTP parameters; excludes embeddings and output layer).[^report] |
+| Base training | 28.5T processed tokens across pretraining and mid-training (with repetition across epochs).[^report] |
+| Agent data | More than 10K real SWE environments in the disclosed agent expansion; total SFT examples and RL trajectories are undisclosed.[^report] |
+| Compute | Full accelerator hours, FLOPs and project cost are undisclosed; reported attention savings apply to the sparse attention stage.[^report] |
+| Context | Mid-training scales through 32K, 128K and 200K; SFT and the released config support 202,752 positions (selected long-context benchmarks run at 128K).[^report][^config] |
 
 ## Architecture and selected attention
 
-The released config has 78 decoder layers, comprising three initial dense FFNs and 75 expert FFNs, a 6,144 wide stream, 64 attention heads, and eight selected experts from 256 plus one shared expert. Appendix A agrees on three dense plus 75 MoE layers, while the narrative body says 80 layers. This study follows the explicit artifact and appendix contract rather than silently equating the counts.[^config][^report]
+The released config specifies 78 decoder layers (three initial dense FFNs and 75 expert FFNs), a 6,144-wide residual stream, 64 attention heads, and 8 routed experts chosen from 256 plus one shared expert. Appendix A matches this 3 dense + 75 MoE count, whereas the narrative body mentions 80 layers; this study follows the explicit config and appendix. [Figure 1](#figure-1) separates how the network selects history and experts from how the asynchronous RL loop updates the policy.[^config][^report]
 
 <FocusCanvas label="GLM-5 sparse attention and asynchronous training" size="diagram">
 <ModelFlow id="figure-1" title="Select useful history; keep agent learning moving" lanesJson='[{"label":"Network path","steps":[{"label":"Token stream","detail":"Text, reasoning and serialized tool results"},{"label":"DSA indexer","detail":"Select up to 2,048 prior positions","accent":true},{"label":"Sparse MLA","detail":"Attend over selected content latents"},{"label":"Expert FFN","detail":"1 shared + 8 routed experts"}],"note":"The indexer chooses positions, not experts. The expert router chooses computation, not history."},{"label":"Asynchronous training path","steps":[{"label":"Rollout services","detail":"Agents interact with environments"},{"label":"TITO gateway","detail":"Exact token IDs and rollout probabilities"},{"label":"Learner","detail":"Correct mismatch and filter stale samples","accent":true},{"label":"Weight refresh","detail":"Update actors periodically"}],"note":"Weight refresh feeds back to rollout services; it is a loop, not the terminal output of training."}]'>
@@ -44,21 +44,21 @@ The released config has 78 decoder layers, comprising three initial dense FFNs a
 </ModelFlow>
 </FocusCanvas>
 
-MLA compresses the state kept for old tokens. DSA changes **which old tokens participate in the expensive attention operation**. The artifact's indexer has 32 heads, width 128, and a top k of 2,048. These selection scores are distinct from the main attention's final normalized scores.[^config][^report]
+MLA compresses the state kept for past tokens, while DSA decides **which past tokens enter the expensive attention step**. The artifact's indexer uses 32 heads of width 128 and selects a top-k of 2,048 positions, keeping selection scores separate from the main attention's softmax weights.[^config][^report]
 
-For a sequence of length <MathExpression tex="n" /> and at most <MathExpression tex="k" /> selected keys per query, the main sparse attention work is proportional to <MathExpression tex="nk" /> rather than <MathExpression tex="n^2" />, holding dimensions fixed. This describes that selected operation, not the whole model: indexer work, cache storage, expert layers and communication remain.[^report]
+For a sequence of length <MathExpression tex="n" /> with at most <MathExpression tex="k" /> selected keys per query, main sparse attention work scales as <MathExpression tex="nk" /> instead of <MathExpression tex="n^2" /> at fixed dimensions. Overall serving cost still includes the indexer pass, KV cache storage, expert FFNs and inter-node communication.[^report]
 
-The report adapts a dense attention base after mid training: first train the indexer with the base frozen, then continue sparse adaptation for 20B tokens. Table 3's 128K comparison shows SQuAD improving from 79.7 to 86.0, while HotpotQA falls from 66.3 to 63.0. This is close capability under those tests, not literal losslessness on every task.[^report]
+Rather than training sparse attention from scratch, the team adapts a dense mid-trained base: first training the indexer with the base frozen, then running 20B tokens of sparse adaptation. In Table 3's 128K comparison, SQuAD rises from 79.7 to 86.0 while HotpotQA dips from 66.3 to 63.0, showing near-parity with small task-level tradeoffs.[^report]
 
 ## Optimization choices
 
-Muon Split applies matrix orthogonalization independently to head specific projection pieces, allowing different heads to update at different scales. The report explores this because its first MLA/Muon combination did not match the GQA baseline on several tasks. It also changes attention head dimensions to reduce decoding arithmetic under the target hardware constraints. An optimizer and representation can interact; a cache efficient design is not automatically optimization neutral.[^report]
+Muon Split applies matrix orthogonalization independently to head-specific projection slices so different heads can adapt at their own scales. The team introduced this after an initial MLA plus Muon run trailed its GQA baseline on several tasks, and also tuned attention head dimensions to reduce decoding arithmetic on target hardware. Cache-efficient attention designs can shift optimization dynamics alongside memory use.[^report]
 
-MTP reuses parameters across three training depths rather than storing three independent proposal modules. On a private prompt set with four speculative steps, the reported average acceptance length is 2.76 versus 2.55 for V3.2. Shared proposal weights do not alone prove that every backend can share all depth specific cache state. This is a proposal mechanism with verification, not unrestricted parallel token generation.[^report]
+MTP reuses a single set of parameters across three prediction depths instead of storing three separate draft heads. On a private prompt set with four speculative steps, average acceptance length reaches 2.76 versus 2.55 for V3.2. Sharing proposal weights trims parameter overhead, while standard target verification and backend cache handling still govern realized decoding speed.[^report]
 
 ## Training across long tasks
 
-Pretraining includes filtered web, code, and math/science data. Mid training adds longer documents, repository files, diffs, issues and pull requests. The reported issue and PR subset contains approximately 160B unique tokens, which is a different unit and scope from the complete 28.5T training exposure.[^report]
+Pretraining draws from filtered web, code, and math/science corpora, while mid-training adds long documents, repository files, diffs, issues and pull requests. The disclosed issue-and-PR subset holds roughly 160B unique tokens, a distinct slice within the 28.5T total processed tokens.[^report]
 
 <FocusCanvas label="GLM-5 base training through sparse attention adaptation and staged reinforcement learning with cross-stage distillation" size="figure">
 <SourceFigure id="figure-2" src="/figures/model-studies/glm-5/training-pipeline.png" alt="GLM-5 base training through sparse attention adaptation and staged reinforcement learning with cross-stage distillation" minWidth={620}>
@@ -72,51 +72,51 @@ Pretraining includes filtered web, code, and math/science data. Mid training add
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 2](#figure-2) separates base model exposure and context extension from the later alignment stages. Its final distillation path receives logits from different stage specialists, rather than treating the last RL checkpoint as uniformly best at every task. The token labels are training exposure within the depicted stages, not counts of unique source material.[^report]
+[Figure 2](#figure-2) traces the progression from base pretraining and context extension into multi-stage post-training. In the final stage, cross-stage distillation pulls teacher logits from earlier SFT, reasoning RL and general RL specialists so gains in one capability do not erase others. Stage labels report processed token exposure rather than unique source volume.[^report]
 
 <details>
 <summary>Read the stage labels in Figure 2</summary>
 
-The pretraining column labels 18T general tokens followed by 9T code and reasoning tokens, both at 4K context. Mid training labels 1T at 32K, 500B at 128K, and 50B at 200K. A separate sparse attention adaptation step is 20B tokens at 200K. These are processed stage exposures, not unique data counts; the report summarizes base training as 28.5T rather than treating every rounded diagram label as an exact accounting ledger. On the right, SFT, reasoning RL, and general RL supply teacher logits, while the general RL checkpoint also supplies the distillation policy's starting weights.[^report]
+The pretraining column shows 18T general tokens followed by 9T code and reasoning tokens at 4K context. Mid-training adds 1T at 32K, 500B at 128K, and 50B at 200K, followed by 20B tokens of sparse-attention adaptation at 200K (summarized as 28.5T processed base tokens overall). On the right, SFT, reasoning RL and general RL supply teacher logits while the general RL checkpoint initializes the student policy.[^report]
 
 </details>
 
-SFT covers general chat, reasoning, coding and agents, with erroneous trajectory segments sometimes retained as context but masked from the loss. It teaches interleaved thinking, preservation of prior thinking during coding, and turn level control of reasoning. Reasoning RL uses a GRPO based objective with training/inference mismatch filtering; agent RL uses a separately described asynchronous objective. Those are not one interchangeable algorithm.[^report]
+SFT spans general chat, reasoning, coding and agent workflows, sometimes retaining failed trajectory segments as context while masking them from loss. It also teaches interleaved thinking, preserving prior thinking across coding turns, and turn-level reasoning control. Reasoning RL and agent RL then use distinct objectives matched to synchronous versus asynchronous rollout execution.[^report]
 
 <details>
 <summary>Synchronous reasoning RL has a different probability correction</summary>
 
-This stage samples 32 responses per question in batches of 32 questions. Even with synchronized weights, the inference and training engines can assign different probabilities because of precision and implementation differences. The report separates that mismatch from the learner's update:[^rl]
+This stage samples 32 responses per question in batches of 32 questions. Even with synchronized weights, FP8 rollout servers and BF16 training kernels assign slightly different token probabilities; [Equation (1)](#equation-1) separates that engine mismatch <MathExpression tex="\rho_t" /> from the actual policy update ratio <MathExpression tex="r_t" />:[^rl]
 
 <MathExpression display number="1" tex="\rho_t=\frac{\pi_{\mathrm{old,train}}(a_t\mid s_t)}{\pi_{\mathrm{old,infer}}(a_t\mid s_t)},\qquad r_t=\frac{\pi_{\theta,\mathrm{train}}(a_t\mid s_t)}{\pi_{\mathrm{old,train}}(a_t\mid s_t)}" />
 
-The mismatch multiplier is kept only when it falls between 1/2 and 2. The separate PPO style ratio is clipped with lower/upper parameters 0.2 and 0.28. The response loss averages over its tokens, and the KL penalty is removed. Those details are not the asynchronous objective below.[^rl]
+Tokens are kept only when the mismatch multiplier <MathExpression tex="\rho_t" /> lies between 1/2 and 2, while the PPO-style policy ratio <MathExpression tex="r_t" /> uses asymmetric clipping bounds of 0.2 and 0.28. Loss averages over response tokens with the KL penalty removed, contrasting with the asynchronous agent objective below.[^rl]
 
 </details>
 
 <details>
 <summary>Why asynchronous RL needs more than a queue</summary>
 
-Agents finish at different times and may observe multiple actor versions along one trajectory. The learner therefore uses recorded rollout probabilities rather than pretending all samples came from its newest policy. The disclosed importance ratio is:[^report]
+Because agent episodes finish at uneven times and can span multiple actor weight versions, the learner compares its current policy against the exact rollout probabilities recorded when each token was generated. [Equation (2)](#equation-2) defines that off-policy importance ratio:[^report]
 
 <MathExpression display number="2" tex="r_t=\exp\!\left(\log\pi_\theta(a_t\mid s_t)-\log\pi_{\mathrm{rollout}}(a_t\mid s_t)\right)" />
 
-Tokens outside a bounded ratio interval are masked from the gradient, not merely assigned the PPO clipped objective. The resulting gradient surrogate uses a masked group advantage times the token log probability, not the PPO minimum of clipped and unclipped terms. The optimizer is reset after actor weight refreshes. Very stale samples and environmental failures are additionally filtered. Token-in-Token-out, or TITO, preserves the actual sampled token IDs and action boundaries; retokenizing final text could assign probabilities to a different sequence.[^report]
+Rather than using the standard PPO clipped minimum, tokens whose ratio falls outside a bounded interval are masked completely from the gradient, leaving a masked group advantage times token log-probability. After each actor weight refresh, the optimizer resets and overly stale samples or environment failures are filtered out. A Token-in-Token-out (TITO) gateway preserves exact sampled token IDs and action boundaries so retokenization never shifts probabilities onto a different token sequence.[^report]
 
-In DSA RL, the authors report that inconsistent top k selection can destabilize updates. They use a deterministic operator in their setup and freeze the indexer by default. Determinism should be verified for the actual operator and environment; it is not a blanket guarantee for every implementation named `topk`.[^report]
+In DSA RL, nondeterministic top-k selection can destabilize policy updates. The team switches to a deterministic top-k operator and freezes the indexer by default, making operator determinism worth verifying on any target stack.[^report]
 
 </details>
 
 <details>
 <summary>Cross stage distillation and systems details</summary>
 
-Different stage specialists recover capabilities lost during later RL. The student starts from general RL and receives teacher supervision from SFT, reasoning RL and general RL policies. For each student generated token, the report uses the detached teacher/student log probability ratio as its advantage:[^distillation]
+Later RL stages can erode earlier strengths, so cross-stage distillation starts from the general RL checkpoint and combines teacher supervision from SFT, reasoning RL and general RL policies. For each student-generated token, [Equation (3)](#equation-3) turns the detached teacher-to-student log-probability ratio into a per-token advantage:[^distillation]
 
 <MathExpression display number="3" tex="A_t=\operatorname{stopgrad}\!\left[\log\frac{\pi_{\mathrm{teacher,infer}}(a_t\mid s_t)}{\pi_{\theta,\mathrm{train}}(a_t\mid s_t)}\right]" />
 
-It applies the same GRPO based training machinery with group size 1 and batch size 1,024. This advantage is **not a group standardized answer reward**. The teacher's useful judgment and train/inference precision still matter.[^distillation]
+Feeding [Equation (3)](#equation-3) into the same GRPO training machinery with group size 1 and batch size 1,024 replaces outcome rewards with direct on-policy logit distillation, making teacher quality and train/inference precision alignment essential.[^distillation]
 
-The slime rollout stack uses FP8 inference and separates prefill from decoding to reduce long prompt head of line blocking. Request affinity keeps an agent's repeated prefix on the same data parallel rank to reuse cache. Pipeline ZeRO-2 gradient sharding, activation offload and chunked output loss reduce training memory. Separately, INT4 QAT adapts an SFT model to a matched quantization kernel; the representative BF16 artifact is not itself an INT4 checkpoint.[^infrastructure]
+The Slime rollout stack serves FP8 inference with disaggregated prefill and decode to avoid head-of-line blocking on long prompts, while request affinity routes an agent's repeated prefix to the same data-parallel rank for KV cache reuse. On the training side, Pipeline ZeRO-2 gradient sharding, activation offloading and chunked output loss keep memory bounded. Separately, INT4 QAT adapts an SFT checkpoint to a matched quantization kernel alongside the main BF16 release.[^infrastructure]
 
 </details>
 
@@ -134,13 +134,13 @@ The slime rollout stack uses FP8 inference and separates prefill from decoding t
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 3](#figure-3) distinguishes reasoning **between tool steps** from retaining that reasoning **across user turns**. Preserving earlier thinking changes the next input context; it is not an extra attention block. A wrapper that strips those spans cannot be assumed to reproduce the preserved thinking evaluations.[^thinking]
+[Figure 3](#figure-3) contrasts reasoning **between tool steps** with retaining that reasoning **across user turns**. Preserved thinking works by keeping prior reasoning tokens inside the next prompt context, so any serving wrapper that strips reasoning spans between turns will diverge from the preserved-thinking evaluations.[^thinking]
 
-The decoder emits tokens, tool requests and reasoning. A runtime executes tools and returns observations. Context management decides what history remains. None of these tool effects arise from network logits alone. The report's BrowseComp context strategy combines retaining recent turns with discarding history at a threshold, so its score includes this orchestration.[^report]
+End-to-end agent behavior spans three layers: the decoder emits tokens, reasoning and tool requests; the runtime executes tools and returns observations; and context management trims or retains history. BrowseComp scores, for example, reflect a specific context policy that keeps recent turns and discards older history once a threshold is reached.[^report]
 
-Benchmark wrappers matter. SWE-bench uses OpenHands with a tailored instruction, temperature 0.7, top p 0.95, a 16,384 output cap and 200K context. Terminal-Bench uses both Terminus and Claude Code settings, with different timeouts and output limits. A single comparison bar can conceal those differences unless the harness is retained.[^report]
+Benchmark harnesses also shape reported numbers. SWE-bench runs under OpenHands with tailored instructions, temperature 0.7, top-p 0.95, a 16,384-token output cap and 200K context, while Terminal-Bench spans both Terminus and Claude Code setups with different timeouts and output limits. Reading scores alongside their harness settings avoids misleading apples-to-oranges comparisons.[^report]
 
-The official weight card labels the BF16 release MIT, while the pinned code repository's license text is Apache 2.0. These are different artifact scopes; do not transfer one grant to the other or infer complete training code and data availability from public weights. A current repository includes several later GLM-5 variants; its newest release claims do not establish the behavior of this February checkpoint.[^card][^license][^repo]
+The BF16 model card lists weights under MIT while the pinned code repository uses Apache 2.0, and neither implies public training code or data. Later GLM-5.x variants in the live repository carry separate weights and behavior from this February release.[^card][^license][^repo]
 
 ## Lessons
 

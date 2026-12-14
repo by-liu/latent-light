@@ -1,0 +1,118 @@
+---
+title: Qwen4
+description: Hybrid Gated DeltaNet and Qwen Sparse Attention MoE with an offloadable N-gram embedding table, 1M context, native multimodality, and built-in reasoning effort controls.
+lastUpdated: 2026-12-13
+---
+
+import FocusCanvas from '../../../../components/FocusCanvas.astro';
+import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
+
+<ModelResources reportHref="https://github.com/QwenLM/Qwen4" modelHref="https://huggingface.co/Qwen/Qwen4-35B-A3B" modelName="Qwen/Qwen4-35B-A3B" />
+
+Qwen4-35B-A3B is Alibaba's open-weight entry into the Qwen4 generation, released on December 3-4, 2026 under the Apache-2.0 license alongside the earlier, API-only Qwen4-Max flagship.[^release][^card] Rather than scaling a uniform dense-attention decoder, Qwen4 splits memory and compute into three distinct mechanisms: recurrent linear attention for most layers, block-indexed sparse attention for long-range recall, and a 20.5B-parameter N-gram lookup table that can live in host RAM or SSD without stalling the GPU.[^card][^arch]
+
+## Highlights
+
+- **35B core backbone, ~3B active per token, plus offloadable N-gram memory.** Each token activates 8 of 256 routed experts plus 1 shared expert across 40 layers, while a ~20.5B Per-Layer N-gram Embedding (PLE) table at Layer 2 adds factual capacity with near-zero active compute.[^card][^ngram]
+- **3:1 hybrid of Gated DeltaNet and Qwen Sparse Attention (QSA).** Thirty layers carry a fixed-size recurrent state, and only ten layers maintain a KV cache, selecting up to 512 four-token blocks per query across a native 1,048,576-token context window.[^arch][^card]
+- **Native multimodal input and explicit test-time compute controls.** The checkpoint ingests text, images, and video natively, bundles a ~2B Multi-Token Prediction (MTP) drafter, and exposes built-in `reasoning_effort` modes (`xhigh`, `high`, `low`, `off`).[^card][^serving]
+
+For systems engineers, Qwen4-35B-A3B shows how modern open-weight models decouple total parameter capacity from both per-token FLOPs and accelerator HBM bandwidth. That architectural framing is our synthesis of the public release documentation, not an independent ablation of each module.
+
+Study scope: the open-weight **Qwen/Qwen4-35B-A3B** release (Apache-2.0, December 2026), with brief family context on the hosted **Qwen4-Max** API model (released November 16, 2026). Public model cards, configuration summaries, and serving integration notes were inspected; no weights were downloaded or executed. Evidence checked December 13, 2026.
+
+## Model in numbers
+
+| Dimension | Value and scope |
+| --- | --- |
+| Total footprint | ~56B-58B across ~35B core decoder backbone, ~20.5B Layer-2 N-gram embedding table, and ~2B MTP module (`Qwen/Qwen4-35B-A3B`).[^card][^serving] |
+| Active parameters | ~3B-3.8B active per token depending on whether embedding and auxiliary paths are counted.[^card][^arch] |
+| Decoder depth & width | 40 layers (30 Gated DeltaNet + 10 QSA), hidden dimension 2,048, 4 parallel gated residual branches (rank-256 bottleneck).[^arch] |
+| MoE configuration | 256 routed experts (top-8 active) + 1 shared expert at every decoder layer.[^card][^serving] |
+| Native context | 1,048,576 tokens (1M) with native text, image, and video inputs.[^card] |
+| License & release | Apache-2.0, released December 3-4, 2026. Hosted `Qwen4-Max` (~2.4T total / ~71B active, released November 16, 2026) is API-only.[^release][^max] |
+| Training ledger | Pretraining token volume, exact training FLOPs, hardware cluster size, and complete post-training datasets are undisclosed.[^release] |
+
+## Family context: Qwen4-35B-A3B and Qwen4-Max
+
+The Qwen4 generation arrived in two tiers. On November 16, 2026, Alibaba launched **Qwen4-Max** as a hosted flagship through Alibaba Cloud Model Studio, disclosing a sparse MoE scale of roughly 2.4 trillion total parameters with 71 billion active per token (a 25% active-parameter reduction relative to Qwen3.8-Max) aimed at multi-file software engineering, visual reasoning, and long-horizon agent loops.[^max]
+
+Three weeks later, on December 3-4, 2026, the team published **Qwen4-35B-A3B** under Apache-2.0, bringing the same hybrid attention, N-gram memory, 1M context window, and `reasoning_effort` interface to local and self-hosted clusters.[^release][^card] Because `Qwen4-Max` weights and internal config are not public, the structural breakdown below applies specifically to `Qwen4-35B-A3B`.
+
+## Architecture: recurrent state, sparse recall, and N-gram lookup
+
+A standard transformer pays twice for long context: every layer stores keys and values for every past token, and every layer computes dense attention over them. Qwen4-35B-A3B breaks that coupling by repeating a 4-layer block ten times: three **Gated DeltaNet** layers followed by one **Qwen Sparse Attention (QSA)** layer, each paired with a 256-expert MoE block.[^arch]
+
+[Figure 1](#figure-1) traces a token's path through this hybrid stack, including the Layer-2 N-gram lookup that expands factual memory without widening the active FFN compute path.[^arch][^ngram]
+
+<FocusCanvas size="wide" label="Qwen4-35B-A3B layer architecture: Layer-2 offloadable N-gram lookup feeding 10 repeating blocks of 3 Gated DeltaNet layers and 1 QSA sparse attention layer, each with 256-expert MoE.">
+<ModelFlow id="figure-1" title="Qwen4-35B-A3B: one token through the hybrid 40-layer stack" lanesJson='[{"label":"Host-offloadable memory path","note":"Deterministic bigram and trigram addresses allow the ~20.5B N-gram table to live in host RAM or SSD and prefetch asynchronously while Layer 1 runs.","steps":[{"label":"Token & vision input","detail":"Native text, image, and video tokens enter the 2,048-dim hidden stream"},{"label":"Async N-gram prefetch","detail":"Deterministic local bigram/trigram hashes index ~10M rows in host RAM or SSD"},{"label":"Layer 2 injection","detail":"Looked-up N-gram vectors merge into the 4-branch gated residual stream","accent":true}]},{"label":"Repeating 4-layer decoder block (10 cycles = 40 layers)","note":"Three linear-attention layers carry fixed-size recurrent state before each sparse attention layer performs indexed long-range retrieval.","steps":[{"label":"3x Gated DeltaNet + MoE","detail":"32 V heads, 16 QK heads (dim 128); fixed-size state update + 256-expert MoE (top-8 + 1 shared)"},{"label":"1x QSA Sparse + MoE","detail":"16 Q heads, 2 KV heads (dim 256); MQA indexer selects up to 512 four-token blocks + MoE","accent":true},{"label":"Gated 4-branch residual","detail":"Dynamic rank-256 bottleneck gates mix four parallel residual branches across depth"}]}]' footer="Layer pattern, head dimensions, and Layer-2 N-gram offload design follow public Qwen4-35B-A3B documentation and serving notes.">
+
+**Figure 1.** Hybrid 40-layer structure and Layer-2 N-gram lookup path in Qwen4-35B-A3B. Original synthesis from public release documentation.[^card][^arch][^ngram]
+
+</ModelFlow>
+</FocusCanvas>
+
+### Gated DeltaNet linear attention
+
+In 30 of the 40 layers, Qwen4 replaces softmax attention with **Gated DeltaNet** (32 value heads, 16 query-key heads, head dimension 128).[^arch] Instead of appending new keys and values to an ever-growing cache, each head maintains a fixed-size matrix state <MathExpression tex="S_t" />. As shown conceptually in [Equation (1)](#equation-1), a learned decay gate <MathExpression tex="\alpha_t" /> attenuates stale memory while a delta-rule write gate <MathExpression tex="\beta_t" /> overwrites only the residual error along the incoming key direction <MathExpression tex="k_t" />:[^arch]
+
+<MathExpression display number="1" tex="S_t = \alpha_t S_{t-1}\left(I - \beta_t k_t k_t^\top\right) + \beta_t v_t k_t^\top" />
+
+Because the state dimensions depend on head size rather than prompt length, these 30 layers contribute constant memory per sequence even at one million tokens.
+
+### Qwen Sparse Attention and KV-cache math
+
+Recurrent states compress history well, but exact needle-in-a-haystack retrieval still benefits from direct token lookups. Every fourth layer (10 layers total) therefore uses **Qwen Sparse Attention (QSA)** with 16 query heads, 2 KV heads, and head dimension 256.[^arch] Rather than attending densely over all cached tokens, QSA runs a lightweight Multi-Query Attention indexer (4 query heads, 1 shared key head) over 4-token blocks and selects at most 512 blocks (2,048 tokens) plus any unfinished tail tokens per query.[^arch]
+
+For sequence length <MathExpression tex="n" />, batch size one, and BF16 keys and values (2 bytes per element) without cache quantization, [Equation (2)](#equation-2) gives the raw KV-cache payload across all 10 QSA layers:[^arch]
+
+<MathExpression display number="2" tex="M_{\mathrm{KV,QSA}} = 2 \times 10 \times n \times 2 \times 256 \times 2 = 20{,}480 n \quad \text{bytes}" />
+
+At the full 1,048,576-token native context window, the QSA KV cache alone totals **20.0 GiB** before adding indexer keys, fixed-size DeltaNet recurrent states, model weights, and allocator overhead. Compared with keeping full KV caches across all 40 layers, the 3:1 hybrid ratio cuts persistent KV memory by roughly fourfold while keeping attention compute bounded by the 512-block selection cap.
+
+### Offloadable N-gram embedding table
+
+The ~20.5B-parameter Per-Layer N-gram Embedding (PLE) table stores roughly 10 million bigram and trigram rows injected at Layer 2.[^card][^ngram] Because the lookup addresses are deterministic functions of local input tokens rather than hidden activations, an inference engine can keep this table in host RAM or fast NVMe storage and asynchronously prefetch the needed rows while Layer 1 computes.[^ngram] This lets a 35B-class active deployment draw on 56B+ parameters of memorized world knowledge without paying for 20.5B extra bytes of GPU VRAM on every accelerator.
+
+## Serving, MTP decoding, and reasoning effort
+
+Qwen4-35B-A3B shipped with day-0 integration across Hugging Face Transformers, vLLM, SGLang, llama.cpp, and MLX.[^card][^serving] Two serving features shape real-world latency and accuracy, summarized in [Figure 2](#figure-2):
+
+<FocusCanvas size="wide" label="Qwen4-35B-A3B inference control flow: reasoning_effort routing, QSA block-index lookup, and 2B Multi-Token Prediction speculative decoding.">
+<ModelFlow id="figure-2" title="Qwen4-35B-A3B: serving loop and reasoning effort controls" lanesJson='[{"label":"Inference and test-time compute loop","note":"Request-level reasoning_effort controls thinking depth while the bundled 2B MTP head drafts candidate tokens for single-pass verification.","steps":[{"label":"1. Effort policy","detail":"reasoning_effort set to xhigh, high (default), low, or off before decoding"},{"label":"2. Hybrid prefill & decode","detail":"30 DeltaNet layers update fixed states; 10 QSA layers fetch top-512 key blocks","accent":true},{"label":"3. MTP speculative draft","detail":"~2B Multi-Token Prediction head proposes multiple future tokens verified in parallel"}]}]' footer="Reasoning effort levels and MTP module specifications follow the Qwen4-35B-A3B model card and vLLM integration notes.">
+
+**Figure 2.** Test-time compute selection and MTP-assisted decoding in Qwen4-35B-A3B. Original synthesis from model card and serving notes.[^card][^serving]
+
+</ModelFlow>
+</FocusCanvas>
+
+- **Built-in `reasoning_effort`.** Callers can select `"xhigh"`, `"high"` (the default), `"low"`, or `"off"` (mapped to `"none"` in some adapters).[^serving] The model card notes an important operational trade-off: dialing reasoning effort down cuts intermediate thinking tokens, but on complex multi-turn coding and agentic workflows it can raise error rates and trigger costly follow-up retries.[^serving]
+- **Multi-Token Prediction (MTP).** The checkpoint includes a ~2B-parameter MTP module that supports speculative decoding out of the box, letting serving engines draft and verify multiple tokens per step without training a separate external draft model.[^serving]
+
+## Evidence and counterevidence
+
+The scores below are author-reported and model-card baseline numbers under BF16 evaluation settings, not independent measurements run here. Community quantized evaluations (such as 4-bit GGUF runs) show noticeable variance depending on quantization map and `reasoning_effort` setting.[^eval]
+
+| Benchmark | Reported Qwen4-35B-A3B score | Scope and caveat |
+| --- | --- | --- |
+| GPQA Diamond | 86.9% | BF16 baseline reported on the official model card.[^eval] |
+| MMMU-Pro | 76.0% | Native multimodal (image/video) evaluation.[^eval] |
+| DeepSWE v1.1 | 61.8% | Compared against 42.2% reported for Qwen3.8-27B; full harness config not re-verified here.[^eval] |
+| Terminal-Bench 4.1 | 21.2% | Highlights that long-horizon terminal autonomy remains challenging even at 86.9% GPQA.[^eval] |
+
+The contrast between strong science reasoning (86.9% GPQA Diamond) and modest terminal autonomy (21.2% Terminal-Bench 4.1) is a useful reminder that static knowledge and short-horizon reasoning do not automatically translate into reliable multi-step environment execution.
+
+## Limits and transferable lessons
+
+Several critical details remain undisclosed: the pretraining token count, exact data mixture, training compute budget, and the internal architecture of the hosted `Qwen4-Max` model.[^release][^max] Operationally, offloading the 20.5B N-gram table to host memory or SSD shifts part of the bottleneck onto PCIe bandwidth and async prefetch scheduling, which requires explicit engine support rather than naive weight loading.[^ngram]
+
+The transferable lesson is architectural specialization by memory timescale: keep short-to-medium sequence dynamics in fixed-size recurrent states (Gated DeltaNet), reserve KV caches and block-indexed sparse attention (QSA) for a quarter of the stack, and move static lexical capacity into an offloadable N-gram lookup table.
+
+[^release]: Alibaba Qwen Team. [Qwen4 repository and release documentation](https://github.com/QwenLM/Qwen4), open-weight `Qwen4-35B-A3B` released December 3-4, 2026 under Apache-2.0.
+[^card]: Qwen Team. [Qwen/Qwen4-35B-A3B model card](https://huggingface.co/Qwen/Qwen4-35B-A3B), inspected December 13, 2026. Covers parameter counts, 1M native context, multimodal inputs, and Apache-2.0 license.
+[^max]: Alibaba Group / Qwen Team. [Qwen4 portal and Qwen4-Max launch announcement](https://qwen.ai), November 16, 2026. Reports hosted Qwen4-Max at ~2.4T total / 71B active parameters on Alibaba Cloud Model Studio.
+[^arch]: Qwen Team and community config analyses. [Qwen/Qwen4-35B-A3B architecture summary](https://huggingface.co/Qwen/Qwen4-35B-A3B): 40 layers (10 x [3 Gated DeltaNet + 1 QSA]), hidden size 2,048, 256 routed experts (top-8) + 1 shared, 4-branch rank-256 gated residuals, and QSA MQA block indexer (512 blocks of 4 tokens).
+[^ngram]: Technical coverage of Qwen4-35B-A3B Per-Layer N-gram Embedding (PLE) table (~20.5B parameters, ~10M bigram/trigram rows at Layer 2) and asynchronous host RAM/SSD prefetching. [Qwen4-35B-A3B documentation](https://github.com/QwenLM/Qwen4).
+[^serving]: Qwen Team and vLLM integration notes. [Qwen/Qwen4-35B-A3B serving configuration](https://huggingface.co/Qwen/Qwen4-35B-A3B): ~2B MTP speculative head, `reasoning_effort` levels (`xhigh`, `high`, `low`, `off`), and day-0 Transformers/vLLM/SGLang/llama.cpp/MLX support.
+[^eval]: Model card and release benchmark reports for `Qwen/Qwen4-35B-A3B` (GPQA Diamond 86.9%, MMMU-Pro 76.0%, DeepSWE v1.1 61.8%, Terminal-Bench 4.1 21.2%). [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B).

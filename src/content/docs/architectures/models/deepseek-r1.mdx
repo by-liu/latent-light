@@ -1,7 +1,7 @@
 ---
 title: DeepSeek-R1
 description: How verifiable rewards, cold start examples, and distillation shape a reasoning model.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -13,9 +13,9 @@ DeepSeek-R1 is primarily a study in **how to train reasoning behavior**, not a n
 
 ## Highlights
 
-- **R1-Zero isolates an important question.** Can reinforcement learning improve reasoning without a preliminary supervised reasoning stage? Its reported experiment says yes, starting from an already pretrained base model, not from no prior learning.[^report]
-- **R1 makes that behavior more usable.** Cold start examples and later curated SFT address readability, mixed languages, and general tasks alongside reasoning rewards.[^report]
-- **Distillation transfers behavior to smaller networks.** The six released dense students learn from selected R1 generated examples through SFT; they are not miniature copies of its expert architecture.[^report]
+- **R1-Zero isolates an important question.** Can reinforcement learning elicit strong reasoning straight from a pretrained base model with no supervised reasoning warm-up? The reported experiment shows it can.[^report]
+- **R1 makes that behavior more usable.** Cold-start examples and later curated SFT address readability, mixed languages, and general tasks alongside reasoning rewards.[^report]
+- **Distillation transfers behavior to smaller networks.** Six released dense student models learn from curated R1 traces via SFT, transferring reasoning patterns into smaller Qwen and Llama backbones rather than shrinking the MoE architecture itself.[^report]
 
 The useful lesson for researchers is that the reward, training sequence, base model, and inference budget are all part of the reasoning system. Public weights allow these resulting policies to be studied, while incomplete rollout and optimization disclosures limit exact reproduction.[^report][^repo]
 
@@ -35,7 +35,7 @@ Representative checkpoint: **DeepSeek-R1**, not R1-Zero, R1-0528, or a distilled
 
 ## Network and training are different layers
 
-The full R1 checkpoint uses the V3 decoder architecture: a 7,168 wide stream, 61 layers, latent attention, and expert FFNs after the first three dense layers. Each expert layer selects eight of 256 routed experts plus one shared expert. These dimensions are artifact facts; reasoning behavior is shaped by the subsequent training, not a special “reasoning attention” block.[^config]
+DeepSeek-R1 keeps the DeepSeek-V3 decoder unchanged, so its reasoning behavior comes entirely from the post-training recipe rather than a new attention mechanism. The full checkpoint inherits V3's 7,168-wide residual stream, 61 layers, MLA, three initial dense layers, and 58 MoE layers activating eight of 256 routed experts plus one shared expert.[^config]
 
 <FocusCanvas label="DeepSeek-R1 multistage training with separate pretrained starts, generated data transfers, and later broad reinforcement learning" size="figure">
 <SourceFigure id="figure-1" src="/figures/model-studies/deepseek-r1/training-pipeline.png" alt="DeepSeek-R1 multistage training with separate pretrained starts, generated data transfers, and later broad reinforcement learning" minWidth={700}>
@@ -49,15 +49,15 @@ The full R1 checkpoint uses the V3 decoder architecture: a 7,168 wide stream, 61
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 1](#figure-1) distinguishes **model weights** from **training data transfers**. R1-Zero generates and filters examples for cold start SFT on V3-Base. The reasoning policy then supplies curated examples, but the later combined SFT stage starts again from V3-Base. Broad RL follows that supervised checkpoint. The arrows carrying sampled data do not mean all stages continuously update one actor.[^report][^journal]
+[Figure 1](#figure-1) distinguishes **model weights** from **training data transfers**. R1-Zero generates and filters examples for cold-start SFT on V3-Base; that reasoning policy then produces curated traces, and the later combined SFT stage resets back to V3-Base before final broad RL. Reading the arrows as data transfers rather than continuous weight updates makes clear why R1 avoids carrying early RL quirks into its final general-purpose checkpoint.[^report][^journal]
 
 ## GRPO and verifiable rewards
 
-For each question, the old policy samples several complete responses. A verifier or reward model scores them. GRPO compares each score with the group's mean and standard deviation to obtain an advantage:[^report]
+Standard PPO trains a separate critic network alongside the policy to estimate how much better a response is than average, which doubles much of the memory and optimization overhead at frontier scale. GRPO removes that critic by sampling a group of <MathExpression tex="G" /> complete responses from the old policy for each prompt, scoring them with a verifier or reward model, and standardizing each reward against the group's own mean and standard deviation in [Equation (1)](#equation-1):[^report]
 
 <MathExpression display number="1" tex="A_i=\frac{r_i-\operatorname{mean}(r_1,\ldots,r_G)}{\operatorname{std}(r_1,\ldots,r_G)}" />
 
-The policy update increases probability for relatively better responses, with clipped importance ratios and a KL penalty to a reference policy. Eliminating the separate critic reduces one source of memory and training complexity. It does not eliminate rollout cost, the reference policy, reward computation, or the need for groups that provide a useful contrast.[^report]
+The policy update then reinforces above-average responses while clipping large importance ratios and applying a KL penalty to a frozen reference policy. Dropping the critic saves substantial memory and training complexity, though you still pay for multi-sample rollouts, the reference policy, reward scoring, and groups with enough variance to provide a learning signal.[^report]
 
 <FocusCanvas label="GRPO samples responses with the old policy, forms group advantages from rewards, compares the current policy to old and reference policies, then updates it" size="figure">
 <SourceFigure id="figure-2" src="/figures/model-studies/deepseek-r1/grpo-policies.svg" alt="GRPO samples responses with the old policy, forms group advantages from rewards, compares the current policy to old and reference policies, then updates it" minWidth={650}>
@@ -76,17 +76,17 @@ The policy update increases probability for relatively better responses, with cl
 <details>
 <summary>The reported objective and its boundaries</summary>
 
-Let <MathExpression tex="\rho_i=\pi_\theta(o_i\mid q)/\pi_{\mathrm{old}}(o_i\mid q)" />. The report presents the following response level surrogate:[^grpo]
+Writing <MathExpression tex="\rho_i=\pi_\theta(o_i\mid q)/\pi_{\mathrm{old}}(o_i\mid q)" /> for the probability ratio between the updated policy and the sampling policy, [Equation (2)](#equation-2) combines the clipped policy-gradient surrogate with a KL anchor toward the reference policy:[^grpo]
 
 <MathExpression display number="2" tex="\mathcal J=\mathbb E\!\left[\frac1G\sum_{i=1}^G\left(\min\!\left(\rho_i A_i,\operatorname{clip}(\rho_i,1-\epsilon,1+\epsilon)A_i\right)-\beta D_{\mathrm{KL}}(\pi_\theta\Vert\pi_{\mathrm{ref}})\right)\right]" />
 
-Equation (2) retains the original report's response level presentation. It is not a claim that every later library uses the same token normalization, importance ratio, zero variance handling, or KL estimator. Equation (1) needs a nondegenerate group; the January report does not provide a full implementation specification for edge cases.[^grpo]
+[Equation (2)](#equation-2) follows the January report's response-level presentation; downstream RL libraries often differ in token-length normalization, zero-variance group handling, and KL estimators. Likewise, [Equation (1)](#equation-1) requires nondegenerate reward variance within each group, and the report leaves edge-case implementation details unspecified.[^grpo]
 
 </details>
 
-For R1-Zero, the report uses correctness and format rewards, including mathematical answer checks and executable code tests. It avoids a learned process or outcome reward model in that experiment because of reward hacking and added training complexity. An answer verifier is not a proof that every intermediate reasoning step is faithful or correct.[^report]
+For R1-Zero, the report relies strictly on correctness and format rewards, such as mathematical answer checks and executable code tests, avoiding a learned process or outcome reward model to sidestep reward hacking and extra training overhead. Verifying the final answer keeps the reward signal clean, though a correct answer alone never guarantees that every intermediate step in the reasoning trace is faithful.[^report]
 
-R1 later adds a language consistency reward to improve readable reasoning, explicitly accepting a small performance tradeoff in the authors' ablation. The final broad RL stage uses rule rewards for reasoning and preference models for general tasks. Helpfulness assesses the summary; harmlessness assesses the whole response. “R1 only uses rule rewards” is therefore too broad.[^report]
+Full R1 adds a language-consistency reward to curb language mixing and improve readability, explicitly accepting a small benchmark dip in the authors' ablation. The final broad RL stage pairs rule-based verifiers for reasoning with learned preference models for general tasks, scoring helpfulness on the final summary and harmlessness across the full response. Unlike R1-Zero, the released R1 model therefore blends rule rewards and preference models.[^report]
 
 ## Curated reasoning and distillation
 
@@ -103,28 +103,28 @@ The original report describes objectives, reward categories and the main stage o
 
 ## Inference and evaluation budgets
 
-The model generates reasoning tokens followed by its answer, so longer responses consume real decode time and output budget. The network remains an autoregressive decoder with a growing attention history. A visible reasoning trace is output text, not direct access to a complete internal thought process.[^report][^config]
+Because the model generates its reasoning trace before the final answer, longer chains of thought consume real decode latency and output-token budget while extending the same autoregressive KV cache. Treat the visible trace as a useful generated scratchpad rather than a literal window into internal model computation.[^report][^config]
 
-The release recommends temperature 0.6, avoiding a system prompt, and placing instructions in the user message. These are recommendations for this release, not universal rules for all reasoning models.[^repo]
+For this release, the authors recommend temperature 0.6, omitting a system prompt, and placing all instructions inside the user message.[^repo]
 
-For most sampling benchmarks the report uses temperature 0.6, top p 0.95, and up to 32,768 output tokens. It averages correctness over repeated samples to estimate pass@1. Consensus from 64 samples is reported separately and consumes a much larger inference budget. R1-Zero's AIME 2024 figures of 71.0 pass@1 and 86.7 consensus@64 should never be plotted as equivalent single attempt performance.[^report]
+Most sampling benchmarks in the report use temperature 0.6, top-p 0.95, and an output cap of 32,768 tokens, averaging correctness across repeated runs to estimate pass@1. Majority voting across 64 samples (consensus@64) is reported separately because it multiplies inference compute; R1-Zero's AIME 2024 jump from 71.0 pass@1 to 86.7 consensus@64 reflects that extra test-time budget rather than equivalent single-attempt accuracy.[^report]
 
-For smaller models, Table 6 compares an internal Qwen 32B RL policy with the distilled Qwen 32B policy: AIME pass@1 is 47.0 versus 72.6 under the reported settings. That supports the utility of this teacher and dataset relative to this RL experiment, not a theorem that SFT distillation always beats RL.[^report]
+At smaller scales, Table 6 compares running RL directly on Qwen-32B against distilling R1's traces into the same backbone: AIME pass@1 reaches 72.6 for the distilled student versus 47.0 for direct RL under the reported settings. That highlights how much leverage a strong teacher dataset provides at 32B scale, while leaving open how direct RL might perform with larger compute or stronger base models.[^report]
 
 ## Failures and lessons
 
-The authors report mixed languages and poor readability in R1-Zero. Longer traces and an illustrative self correction do not demonstrate that every trace is faithful, or establish an internal “aha” mechanism independently of the training and evaluation evidence.[^report]
+In R1-Zero, pure outcome rewards often produced mixed languages and hard-to-read traces. While longer traces and visible self-corrections emerge naturally during RL, illustrative examples do not establish that every trace is faithful or reveal an internal “aha” mechanism beyond the measured training dynamics.[^report]
 
 <details>
 <summary>Why process rewards and tree search were not the chosen recipe</summary>
 
-A process reward model needs meaningful step boundaries and reliable intermediate labels. The team found automated labels inadequate, human labeling difficult to scale, and repeated reward hacking costly to correct. They still found process rewards useful for reranking or guided search; their negative result concerns the additional overhead in this large scale RL setup.[^failures]
+A process reward model requires clean step boundaries and reliable intermediate labels. The team found automated step labels too noisy, human annotation too slow to scale, and reward hacking costly to police. They note that process rewards remain useful for reranking or guided search; their negative result specifically concerns the overhead of training them inside large-scale RL.[^failures]
 
-MCTS used tagged reasoning steps and a value model to search for training answers. The language branching space was much larger than a board game's; capped expansion could get stuck in local optima, and an unreliable fine grained value model limited iterative improvement. This does not establish that all tree search is ineffective.[^failures]
+MCTS paired tagged reasoning steps with a value model to search for training solutions, but natural language has a vastly larger branching factor than board games. Capping search expansion led to local optima, and an unreliable fine-grained value model stalled iterative improvement in this setup, even if other tree-search designs may fare better.[^failures]
 
 </details>
 
-The January model also trails V3 on function calling, multiturn interaction, role play and JSON output. Few shot prompts degraded performance in the authors' tests. Slow software engineering evaluation limited extensive RL in that domain; asynchronous evaluation is described as future work, **not an implemented component of this R1 recipe**.[^failures]
+Compared with DeepSeek-V3, the January R1 release trails on function calling, multi-turn interaction, role play, and strict JSON output, and few-shot prompting degraded accuracy in the authors' tests. Slow software-engineering evaluation also limited RL in that domain; asynchronous evaluation is noted as future work rather than part of this recipe.[^failures]
 
 The full R1 code and weights are released under MIT; distilled variants retain obligations from their underlying model families. Training data and a complete training system are not supplied by that license grant.[^license][^repo]
 

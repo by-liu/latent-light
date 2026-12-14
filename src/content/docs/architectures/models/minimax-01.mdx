@@ -1,11 +1,12 @@
 ---
 title: MiniMax 01
 description: Scaling hybrid lightning attention to large expert capacity and million token context.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
 import SourceFigure from '../../../../components/architectures/SourceFigure.astro';
+import ModelFlow from '../../../../components/architectures/ModelFlow.astro';
 
 <ModelResources reportHref="https://arxiv.org/pdf/2501.08313v1" modelHref="https://huggingface.co/MiniMaxAI/MiniMax-Text-01" modelName="MiniMaxAI/MiniMax-Text-01" />
 
@@ -57,11 +58,11 @@ Ignoring the production layer's decay, normalization, SiLU and output gate, the 
 
 <MathExpression display number="1" tex="S_t=S_{t-1}+k_tv_t^\top,\qquad o_t=S_t^\top q_t" />
 
-Equation (1) is a **simplified explanatory recurrence**, not executable checkpoint math. It replaces storing and rereading every previous KV vector with updating a fixed shape matrix. Unlike softmax attention, the query cannot assign a fresh normalized probability to each individual historical token.[^report]
+[Equation (1)](#equation-1) is a **simplified explanatory recurrence** rather than executable checkpoint math. Instead of storing and rereading every previous KV vector, it folds history into a fixed-shape matrix state. The tradeoff is expressivity: unlike softmax attention, the query cannot assign a fresh normalized probability to each individual historical token.[^report]
 
-Training must remain parallel. Lightning divides tokens into chunks: causal interactions within a chunk use matrix multiplication, while contributions from prior chunks arrive through the accumulated state. The report's kernel complexity is <MathExpression tex="O(nd_h^2+nBd_h)" /> for sequence length n, head width <MathExpression tex="d_h" /> and fixed chunk size B. This is not an alternative implementation of identical softmax attention; it is a different token mixer.[^report]
+Training must remain parallel. Lightning divides tokens into chunks: causal interactions within a chunk use matrix multiplication, while contributions from prior chunks arrive through the accumulated state. The report's kernel complexity is <MathExpression tex="O(nd_h^2+nBd_h)" /> for sequence length <MathExpression tex="n" />, head width <MathExpression tex="d_h" /> and fixed chunk size <MathExpression tex="B" />. Because it replaces softmax weighting with a chunked linear recurrence, it behaves as a distinct token mixer rather than an exact drop-in equivalent.[^report]
 
-The occasional full attention layers retain direct access to detailed history. Consequently the **hybrid** still has token growing KV cache and quadratic full attention prefill terms. Saying “linear model” does not make its whole computation or memory constant in sequence length.[^report]
+The occasional full attention layers retain direct access to detailed history. As a result, the **hybrid** still carries a token-growing KV cache and quadratic prefill terms on every eighth layer, so calling it a “linear model” overstates its whole-model scaling.[^report]
 
 ## Training: curriculum, data quality and parallelism
 
@@ -73,7 +74,15 @@ Expert parallel and expert tensor parallel communication overlap reduce sparse F
 
 Post training uses reward guided rejection sampling for SFT, DPO preference pairs and online RL. The report calls DPO “offline RL”; more precisely it optimizes fixed preference data without sampling a fresh environment trajectory each update. Correctness, truthfulness, helpfulness and harmlessness use different verification signals. The published description is informative, but not a complete released reward or RL codebase.[^report]
 
-Long context alignment is not just a pretraining extension. Section 5.6 uses five phases: SFT at 8,192 tokens, SFT at 1,032,192, DPO at 8,192, DPO at 1,032,192, then online RL at 8,192. Long SFT contains 50% long prompts; long DPO uses entirely long prompts. The final online RL phase is short context, so it should not be described as million token online RL.[^report]
+Long context alignment requires its own curriculum rather than riding solely on long-context pretraining. As [Figure 2](#figure-2) maps out, Section 5.6 alternates short and million-token stages across five phases: SFT at 8,192 tokens, SFT at 1,032,192, DPO at 8,192, DPO at 1,032,192, and finally online RL at 8,192. Long SFT uses 50% long prompts and long DPO uses 100% long prompts, while the final online RL phase returns to short context.[^report]
+
+<FocusCanvas size="wide" label="MiniMax 01 long-context pretraining expansion and five-phase alignment pipeline">
+<ModelFlow id="figure-2" title="MiniMax 01: staged length expansion and five-phase alignment" lanesJson='[{"label":"Long-context pretraining","note":"Each expansion retains short-context data; the final 1M stage mixes 30% short, 30% medium and 40% long.","steps":[{"label":"Base 8K","detail":"7.2T + 3.2T constant + 1T decay tokens"},{"label":"128K stage","detail":"300B tokens; RoPE base increased"},{"label":"512K stage","detail":"32B tokens; interpolated mixture weights"},{"label":"1M stage","detail":"26B tokens; RoPE base reaches 10M","accent":true}]},{"label":"Five-phase post-training","note":"Long-context SFT and DPO are interleaved with 8K stages; online RL runs at 8K rather than 1M.","steps":[{"label":"1. SFT (8K)","detail":"Reward-guided rejection sampling"},{"label":"2. SFT (1M)","detail":"50% long prompts at 1,032,192 tokens","accent":true},{"label":"3. DPO (8K)","detail":"Fixed short-context preference pairs"},{"label":"4. DPO (1M)","detail":"100% long-context preference pairs","accent":true},{"label":"5. Online RL (8K)","detail":"Short-context policy rollouts"}]}]' footer="Stage lengths and token counts follow MiniMax 01 report Sections 4 and 5.6; full reward and RL codebases remain undisclosed.">
+
+**Figure 2.** Pretraining context curriculum and the five-phase post-training alignment schedule. Original synthesis from Sections 4 and 5.6.[^report]
+
+</ModelFlow>
+</FocusCanvas>
 
 ## The companion vision language model
 

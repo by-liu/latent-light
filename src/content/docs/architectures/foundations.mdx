@@ -1,7 +1,7 @@
 ---
 title: Transformer Foundations
 description: Build the intuition and technical foundations to understand the Transformer, modern LLMs and VLMs, and their evolving architectures.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../components/FocusCanvas.astro';
@@ -163,6 +163,8 @@ paper shares embedding and output projection weights; the pinned tutorial
 factory instantiates separate modules rather than establishing that sharing.
 A shared matrix needs compatible vocabulary and width contracts.[^transformer][^harvard]
 
+**Key takeaway:** The encoder turns a length-<MathExpression tex="S" /> source into contextual memory, and the decoder turns a length-<MathExpression tex="T" /> target prefix plus that memory into <MathExpression tex="D" />-wide hidden states. Vocabulary projection (logits) is a separate final step.
+
 ## Attention and masking
 
 ### One head from scores to content
@@ -170,7 +172,8 @@ A shared matrix needs compatible vocabulary and width contracts.[^transformer][^
 Queries encode matching features for destination positions. Keys encode matching
 features for source positions. Values carry the content to combine. “What I seek,”
 “how I can be found,” and “what I carry” are useful interpretations, not fixed
-semantic roles assigned to individual neurons.
+semantic roles assigned to individual neurons. [Equation (1)](#equation-1) defines
+scaled dot-product attention:
 
 <MathExpression display number="1" tex="
 \operatorname{Attention}(Q,K,V)
@@ -371,7 +374,7 @@ number of distinct key and value heads `Hkv`.
 
 Each query head still produces its own score matrix and weighted output. Q has
 shape `B × Hq × Tq × dₖ`, K has `B × Hkv × Tk × dₖ`, and V has
-`B × Hkv × Tk × dᵥ`. A mapping <MathExpression tex="g(h)" /> assigns each query head its KV head:
+`B × Hkv × Tk × dᵥ`. A mapping <MathExpression tex="g(h)" /> assigns each query head its KV head in [Equation (4)](#equation-4):
 
 <MathExpression display number="4" tex="
 \operatorname{head}_h
@@ -386,6 +389,8 @@ The GQA paper also converts MHA checkpoints by averaging groups of K/V projectio
 heads and continuing training. That is an **uptraining recipe**, not a pooling
 operation in every GQA forward pass. KV sharing primarily targets cache and
 memory bandwidth; it does not turn full attention into a linear operator.[^gqa]
+
+**Key takeaway:** Scaling by <MathExpression tex="1/\sqrt{d_k}" /> keeps softmax gradients alive, masking controls visibility before softmax, multi-head splits let heads attend to different subspaces in parallel, and GQA shrinks the persistent KV cache without changing the quadratic attention operator.
 
 ## Components and full model
 
@@ -567,6 +572,8 @@ contracts alone do not specify optimization behavior.[^harvard]
 
 This boundary checklist is a local synthesis of the paper and tutorial
 interfaces.[^transformer][^harvard]
+
+**Key takeaway:** Every Transformer layer keeps the residual highway at width <MathExpression tex="D" />. Attention mixes information *across tokens*; the FFN transforms features *within each token*; residuals and normalization keep deep stacks trainable; and position encodings supply order.
 
 ## Training and inference
 
@@ -797,6 +804,8 @@ cost of repeatedly recomputing that prefix during generation.
 
 The attention score tensor contains <MathExpression tex="BHT^2" /> elements if materialized. Exact tiled
 kernels can avoid storing that full matrix while retaining quadratic arithmetic.[^flashattention]
+
+**Key takeaway:** Training runs in parallel over shifted teacher-forced targets ([Equation (13)](#equation-13)), while generation decodes one token at a time using a growing KV cache ([Equation (14)](#equation-14)). Attention masks control what the model *sees*; loss masks control which tokens are *supervised*.
 
 ## From Transformer to modern LLMs
 

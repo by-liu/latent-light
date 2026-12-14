@@ -1,7 +1,7 @@
 ---
 title: Mixtral 8x7B
 description: Trace token level expert routing and separate active computation from the memory needed to hold all expert weights.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -9,13 +9,13 @@ import SourceFigure from '../../../../components/architectures/SourceFigure.astr
 
 <ModelResources reportHref="https://arxiv.org/abs/2401.04088v1" modelHref="https://huggingface.co/mistralai/Mixtral-8x7B-v0.1" modelName="mistralai/Mixtral-8x7B-v0.1" />
 
-Mixtral increases model capacity without evaluating every feedforward weight for every token. In each decoder layer, a router sends the token to two of eight FFN experts and combines their results. Attention and the residual stream remain shared. This is conditional computation inside one model, not eight complete chatbots voting on an answer.[^report]
+Mixtral expands model capacity without running every feedforward weight on every token. Inside each decoder layer, a lightweight router sends each token to two of eight FFN experts and blends their outputs, while attention and the residual stream remain shared. This is conditional computation inside one network, not eight separate chatbots voting on an answer.[^report]
 
 ## Highlights
 
-- **More capacity than per token arithmetic.** The report gives about 47B total parameters and 13B active per token. Memory still needs the total weights.[^report]
-- **Routing happens per token and per layer.** Selected experts can change as the token's hidden state changes; expert IDs are not reliable subject labels.[^report][^code]
-- **A practical released MoE baseline.** Base and Instruct variants are Apache 2.0. Their report exposes enough architecture to study routing and serving tradeoffs, while important training details remain undisclosed.[^report][^card]
+- **More capacity than per-token arithmetic.** Total size is about 47B parameters with roughly 13B active per token, though serving memory still has to hold all 47B weights.[^report]
+- **Routing happens per token and per layer.** Expert choices shift as a token's hidden state evolves through depth, and expert IDs do not map cleanly to human subject topics.[^report][^code]
+- **A practical Apache 2.0 MoE baseline.** Both base and Instruct weights ship under Apache 2.0, exposing clear routing and serving tradeoffs even though key training details remain undisclosed.[^report][^card]
 
 Representative checkpoint: **Mixtral-8x7B-v0.1 base**. Report v1, configuration, license metadata and targeted Transformers router/expert functions checked October 10, 2026. The Instruct training path is discussed separately; no checkpoint executed.[^config][^code]
 
@@ -23,20 +23,20 @@ Representative checkpoint: **Mixtral-8x7B-v0.1 base**. Report v1, configuration,
 
 | Dimension | Value and scope |
 | --- | --- |
-| Model size | About 47 billion total and 13 billion active parameters per token, counting shared components plus selected experts. It is not eight full 7B models.[^report] |
+| Model size | About 47 billion total and 13 billion active parameters per token (counting shared layers plus two selected experts; shared components keep the total well below 8 × 7B).[^report] |
 | Expert structure | 32 layers, eight FFN experts per layer, two selected per token; hidden width 4,096 and expert intermediate width 14,336.[^report][^config] |
-| Attention | 32 query heads and eight KV heads, with full causal attention over a 32,768 token context.[^report][^config] |
-| Pretraining data | Multilingual data with more non English exposure than Mistral 7B; exact token count and mixture are undisclosed.[^report] |
+| Attention | 32 query heads and eight KV heads, with full causal attention over a 32,768-token context.[^report][^config] |
+| Pretraining data | Multilingual data with more non-English exposure than Mistral 7B; exact token count and mixture are undisclosed.[^report] |
 | Post training data | Instruct uses SFT then DPO on paired feedback; example and pair counts are undisclosed.[^report] |
 | Training compute | FLOP and accelerator hour totals are undisclosed in the inspected report.[^report] |
 
 ## What changed
 
-Mistral 7B has one FFN per layer. Mixtral replaces that part with an expert pool and a small learned router. Embeddings, attention, normalization and the output head are not independently duplicated eight times. It also uses full causal context rather than the original Mistral 7B sliding window. The “8x7B” name is not a multiplication formula for its total parameter count.[^report][^config]
+Where Mistral 7B places one dense FFN in each layer, Mixtral substitutes eight parallel FFN experts behind a learned router while keeping embeddings, attention, normalization, and the output head shared. That is why the "8x7B" label reflects eight 7B-scale FFN slots per layer rather than 56B total parameters. Mixtral also switches from Mistral 7B's sliding window to full causal attention across 32,768 tokens.[^report][^config]
 
 ## Architecture and routing
 
-Within each decoder block, normalized states enter shared attention and a residual update. The next normalized states enter a router and the selected expert FFNs; a weighted sum returns to the residual stream. Every token in a batch can take a different expert pair.[^code]
+Each decoder block normalizes the residual stream, applies shared grouped-query attention, adds the result back, normalizes again, and hands each token state to the MoE sublayer. A weighted sum of the two chosen experts returns to the residual stream.[^code]
 
 <FocusCanvas size="figure" label="A router sends one token state to two of eight parallel feedforward experts. Router weights scale the two expert outputs before they are summed.">
   <SourceFigure id="figure-1" minWidth={560} src="/figures/model-studies/mixtral/expert-routing.png" alt="A router sends one token state to two of eight parallel feedforward experts. Router weights scale the two expert outputs before they are summed.">
@@ -51,58 +51,58 @@ Within each decoder block, normalized states enter shared attention and a residu
   </SourceFigure>
 </FocusCanvas>
 
-Follow the two solid branches in Figure 1: the experts receive the same token state and run in parallel, not one after the other. The dotted path supplies mixing weights. Attention and the surrounding decoder remain shared; routing replaces the FFN sublayer.
+Follow the two solid branches in [Figure 1](#figure-1): both selected experts read the same token state in parallel rather than in sequence, while the dotted router path supplies their mixing weights. Attention and the surrounding decoder stay shared; sparsity lives solely in the FFN sublayer.
 
-Let x be one token state, g its eight router logits and S(x) the two selected indices. Normalize those selected scores and sum the expert results:
+To route a single token state <MathExpression tex="x" />, a linear layer scores all eight experts with logits <MathExpression tex="g" />, keeps the top-two index set <MathExpression tex="S(x)" />, and renormalizes only those two scores before blending the expert outputs in [Equation (1)](#equation-1):
 
 <MathExpression display number="1" tex="y=\sum_{i\in S(x)}\frac{e^{g_i}}{\sum_{j\in S(x)}e^{g_j}}E_i(x),\qquad g=W_gx" />
 
-Equation (1) summarizes the report's sparse top two softmax. Each E is a separate SwiGLU FFN with its own weights. The inspected code computes softmax over all router logits, selects the top two and renormalizes them; this gives the same selected weights mathematically, apart from implementation precision.[^report][^code]
+In [Equation (1)](#equation-1), each <MathExpression tex="E_i" /> is an independent SwiGLU FFN with its own weights. The inspected Transformers code applies softmax across all eight logits first, selects the top two, and renormalizes them, which is mathematically equivalent up to floating-point precision.[^report][^code]
 
-For N token states, router logits have shape N × 8. Each chosen expert returns a 4,096 wide vector. The implementation gathers token states by expert, applies the expert, weights its result and adds it back at the original token indices. “Top two” does not imply a single pair selected for the entire sequence.[^code]
+Across a batch of <MathExpression tex="N" /> token states, router logits have shape <MathExpression tex="N \times 8" />, and each active expert returns a 4,096-wide vector. The implementation groups tokens by assigned expert, runs each expert's FFN, scales by the router weights, and scatters results back to their original token positions. Because routing runs per token and per layer, different tokens in the same prompt routinely activate different expert pairs.[^code]
 
 ## Capacity is not memory savings
 
-Holding more experts can increase representational capacity while keeping the number evaluated per token fixed. But all experts must remain accessible to the serving system. A batch may touch every expert even though each individual token touches only two.[^report]
+Adding experts grows representational capacity while holding per-token FFN compute fixed, yet every expert still has to stay resident in memory. Even though a single token touches only two experts per layer, a multi-token batch can touch all eight.[^report]
 
-The costs move rather than disappear: routing, uneven token assignments, gathering and scattering, memory loads and interdevice communication can matter. Expert parallelism places experts on different devices and sends token states to them; poorly balanced workloads can overload one device while others wait. Active parameters are an arithmetic scale indicator, not measured latency or required VRAM.[^report]
+Costs shift rather than disappear: routing overhead, uneven token load, gather-scatter indexing, weight bandwidth, and cross-device communication all matter in serving. Under expert parallelism, where experts live on different GPUs, skewed routing can bottleneck one device while others sit idle. Active parameter count tracks per-token arithmetic, whereas real latency and VRAM depend on holding all 47B weights and scheduling traffic cleanly.[^report]
 
 ## Training and alignment
 
-The report describes multilingual pretraining with a 32K context and increased multilingual sampling relative to Mistral 7B. It does not disclose a complete data mixture, exposure budget or optimizer schedule. Do not infer those from another Mistral model.[^report]
+The paper describes multilingual pretraining at 32K context with higher non-English coverage than Mistral 7B, without disclosing the exact corpus, token budget, or optimizer schedule.[^report]
 
-For Mixtral Instruct, SFT on instruction data is followed by Direct Preference Optimization on paired feedback. A preference pair provides a chosen and rejected response for a prompt; it is not evidence of an online rollout based RL algorithm. The paper does not identify enough dataset or hyperparameter detail for exact reproduction.[^report]
+Mixtral Instruct applies supervised fine-tuning followed by Direct Preference Optimization on paired chosen-versus-rejected feedback rather than an online rollout-based RL loop, though dataset sizes and hyperparameters are not disclosed for reproduction.[^report]
 
-The hosted configuration includes router auxiliary loss settings. Those fields describe a supported implementation interface, not independent proof that an exact coefficient was used in the original pretraining run. Architecture, training disclosure and library defaults should remain separate.[^config]
+The hosted config exposes router auxiliary-loss fields as part of the standard library interface; their presence does not by itself confirm the exact loss coefficient used during original pretraining.[^config]
 
 <details>
 <summary>Artifact and implementation identity</summary>
 
-The selected base artifact sets sliding_window to null, num_local_experts to eight and num_experts_per_tok to two. Rotary base is 1,000,000; this differs from the original dense Mistral v0.1 configuration.[^config]
+The inspected base configuration sets `sliding_window` to `null`, `num_local_experts` to 8, `num_experts_per_tok` to 2, and RoPE base to 1,000,000 (up from 10,000 in dense Mistral 7B v0.1).[^config]
 
-Targeted code inspection uses Transformers v4.57.1, MixtralSparseMoeBlock.forward and MixtralBlockSparseTop2MLP.forward. The code path avoids dropping tokens by gathering actual assignments. This observation is not a claim that every other serving backend has identical scheduling or capacity behavior.[^code]
+Targeted code inspection covers `MixtralSparseMoeBlock.forward` and `MixtralBlockSparseTop2MLP.forward` in Transformers v4.57.1. This path gathers actual token assignments without dropping tokens; other serving engines may enforce capacity factors or different scheduling policies.[^code]
 
-The paper and hosted card state Apache 2.0 for the released weights. The official current inference repository has its own inspected Apache 2.0 software license. No source code excerpt is copied. The report diagram uses its separate CC BY 4.0 grant.[^report][^card][^release]
+The paper and model card license the released weights under Apache 2.0, the current official inference repository carries its own Apache 2.0 software license, and the reproduced report figures use CC BY 4.0.[^report][^card][^release]
 
 </details>
 
 ## Inference
 
-Prefill processes the prompt with full causal attention and token level routing. Decode appends one token at a time, using shared KV caches and selecting experts from each layer's current hidden state. KV sharing and expert sparsity are independent: the experts do not each keep a separate attention cache.[^config][^code]
+Prefill runs full causal attention over the prompt alongside per-token expert routing. Decoding appends one token per step, updating the shared KV cache and routing each layer's hidden state independently. KV sharing and expert sparsity operate on orthogonal axes: experts never maintain separate attention caches.[^config][^code]
 
-For a useful serving comparison, specify hardware, quantization, backend, batch, prompt/output lengths and expert placement. A 13B active count does not establish the throughput of a dense 13B model. Larger batches can improve expert arithmetic utilization but also change routing balance and communication costs.[^report]
+When benchmarking serving speed, specify hardware, quantization, backend, batch size, sequence lengths, and expert placement. Having 13B active parameters does not automatically match the throughput of a dense 13B model: larger batches improve expert compute utilization while shifting load balance and all-to-all communication costs.[^report]
 
 ## Evaluation and counterevidence
 
-The report's Table 2 gives MMLU five shot accuracy 70.6% for Mixtral versus 69.9% for Llama 2 70B. HumanEval zero shot is 40.2% versus 29.3%. These are the authors' rerun checkpoint comparisons, not matched data/compute experiments isolating expert routing.[^report]
+In Table 2 of the report, Mixtral scores 70.6% on five-shot MMLU versus 69.9% for Llama 2 70B, and 40.2% on zero-shot HumanEval versus 29.3%. These are author-rerun checkpoint comparisons rather than compute-matched ablations isolating MoE routing.[^report]
 
-Evaluation settings materially change conclusions. Table 2's GSM8K score of 74.4% uses eight shots and majority over eight attempts. Table 3's 58.4% uses five shots. Neither should be presented as an unconditional “GSM8K score.”[^report]
+Prompting and decoding settings shift numbers substantially: Table 2 reports 74.4% on GSM8K using eight-shot prompting with majority over eight samples, whereas Table 3 reports 58.4% at five-shot greedy decoding. Always keep the evaluation protocol attached to the score.[^report]
 
-The routing analysis is particularly useful counterevidence to a popular intuition. Across several Pile domains, expert assignment does not show obvious topic specialization. Syntax and local token patterns show stronger structure. “Expert” means a learned FFN branch, not automatically a mathematics or biology specialist.[^report]
+The paper's routing analysis offers a sharp corrective to a common MoE myth. Across Pile domains, expert assignments show little topic-level specialization; instead, routing correlates more strongly with syntax, punctuation, and local token patterns. An "expert" is a learned FFN pathway rather than a dedicated math or biology specialist.[^report]
 
 ### Routing locality creates a systems opportunity and a burden
 
-For ArXiv samples at layer 15, Table 5 reports the same first-choice expert for 27.9% of consecutive token pairs, versus 12.5% for independent uniform choices among eight experts. At least one expert overlaps between the top-two sets for 62.3% of pairs. Its independent-uniform baseline is about 46.4%, not 12.5%, because each set has two chances to overlap.[^report]
+On ArXiv samples at layer 15, Table 5 reports that consecutive tokens pick the same top-1 expert 27.9% of the time (versus 12.5% for uniform independent choices over eight experts). At least one expert overlaps between adjacent top-two sets 62.3% of the time, compared with a ~46.4% uniform baseline (higher than 12.5% because two draws per token have more ways to intersect).[^report]
 
 <FocusCanvas size="figure" label="Across Pile domains and decoder layers, consecutive tokens often reuse the first-choice expert or overlap in either of their top-two experts; dashed lines show uniform independent routing baselines.">
   <SourceFigure id="figure-2" minWidth={640} src="/figures/model-studies/mixtral/routing-locality.png" alt="Across Pile domains and decoder layers, consecutive tokens often reuse the first-choice expert or overlap in either of their top-two experts; dashed lines show uniform independent routing baselines.">
@@ -117,19 +117,19 @@ For ArXiv samples at layer 15, Table 5 reports the same first-choice expert for 
   </SourceFigure>
 </FocusCanvas>
 
-The upper panel of Figure 2 asks whether the first-choice expert repeats. The lower panel asks whether either expert overlaps between adjacent top-two sets. They have different random baselines, so their heights are not directly comparable. Domain labels describe the sampled texts, not experts with fixed subject assignments.[^report]
+In [Figure 2](#figure-2), the top panel tracks consecutive top-1 repeats while the bottom panel tracks any overlap between adjacent top-two sets; because their random baselines differ, read each panel against its own dashed line. Domain labels identify the sampled documents rather than fixed expert roles.[^report]
 
-Local reuse suggests opportunities to organize dispatch and memory access. It can also create bursts of load on particular experts even when aggregate utilization looks balanced. The plot measures assignment structure, not an achieved serving speedup. The report discusses block-sparse computation for variable expert loads; efficient placement, scheduling and communication still belong to the implementation.[^report]
+High temporal locality cuts both ways for systems engineers: it creates opportunities for smarter caching and dispatch, yet it can also trigger localized load spikes on specific experts even when long-run utilization looks balanced. Turning that structure into real speedups depends on block-sparse kernels, placement, and scheduling.[^report]
 
 ## Limitations and open questions
 
-Public weights and inference code do not reveal the full training process. Missing token, data and compute disclosures limit causal comparisons and reproduction. The base model is not instruction aligned, and instruction benchmarks belong to the separate Instruct checkpoint.[^report]
+Public weights and inference code leave the pretraining corpus, token budget, and compute undisclosed, limiting causal ablations and exact reproduction. The base checkpoint is unaligned, and instruction scores belong to the separate Instruct checkpoint.[^report]
 
-The passkey experiment reports perfect retrieval within its tested lengths, but a synthetic inserted key is not a complete test of document understanding or multi step reasoning. Sparse arithmetic also does not guarantee efficient use of the target hardware.[^report]
+The paper's passkey test achieves perfect retrieval across tested lengths, though finding a synthetic inserted key is narrower than multi-step reasoning over long documents. Sparse FFN math also requires careful kernel and memory engineering to pay off on target hardware.[^report]
 
 ## Lessons and related models
 
-Separate total capacity, active arithmetic and stored state. Then inspect actual routing rather than assign human specialties to experts. Compare [Mistral 7B](/architectures/models/mistral-7b/) for a dense bounded attention design, and [FFNs and experts](/architectures/evolution/ffns-and-experts/) for the broader conditional computation idea.
+Separate total capacity, active arithmetic, and resident memory, and measure actual routing behavior rather than projecting human specialties onto experts. Compare [Mistral 7B](/architectures/models/mistral-7b/) for dense bounded-window attention, and [FFNs and experts](/architectures/evolution/ffns-and-experts/) for the broader conditional computation space.
 
 [^report]: Albert Q. Jiang et al. [Mixtral of Experts](https://arxiv.org/abs/2401.04088v1), 2024 version 1, sections 2 to 5; Tables 1 to 5; routing analysis and Figure 10.
 

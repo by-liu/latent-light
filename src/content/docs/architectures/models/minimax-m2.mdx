@@ -1,7 +1,7 @@
 ---
 title: MiniMax M2 Series
 description: Fine grained experts, full attention, verifiable agent environments and asynchronous RL in the M2 family.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -34,11 +34,11 @@ Study scope: the July 30, 2026 revision of the **M2 series report**, including M
 
 ## Why the attention design changed
 
-M2 uses full attention with GQA and RoPE in all layers. The team reports that earlier efficient attention designs looked competitive on common benchmarks but exposed weaknesses on multi hop reasoning at larger scale. The report also identifies infrastructure gaps around recurrent state precision, prefix reuse and speculative decoding.[^report]
+M2 returns to full attention with GQA and RoPE across every layer. MiniMax found that earlier efficient attention designs looked competitive on standard benchmarks yet struggled with multi-hop reasoning at larger scale, while also complicating serving around recurrent state precision, prefix reuse, and speculative decoding.[^report]
 
-This is important counterevidence, but not a theorem that linear attention cannot work. Data, kernel maturity and task distribution matter. M2's hybrid sliding window ablations lose several retrieval and agent metrics while improving some others; those results explain this particular product choice.[^report]
+That reversal is practical counterevidence from one production team rather than a general verdict against linear attention. Because data mix, kernel maturity, and task distribution all interact, M2's hybrid sliding-window ablations traded away retrieval and agent accuracy for modest gains elsewhere, tipping the balance back to full attention for this series.[^report]
 
-The MoE path uses smaller experts, sigmoid affinities and per expert routing shifts. Sigmoid avoids the all expert softmax competition; eight selected experts still define a sparse active path. The routing biases are learned jointly with model parameters, rather than updated by a separate utilization heuristic. The report greatly reduces the auxiliary balancing loss; it does not claim to eliminate it. The released checkpoint stores FP8 weights with explicit exclusions and includes QK normalization. Precision format and inference memory are distinct from active parameter count.[^report][^config]
+To keep inference fast despite full attention, M2 shrinks each expert and activates only eight of 256 per token, holding active compute near 9.8B while retaining 229.9B total capacity. Sigmoid routing affinities avoid all-expert softmax competition, and per-expert routing shifts are learned jointly with the model rather than updated by a separate utilization heuristic. The team scales down the auxiliary balancing loss heavily rather than removing it altogether. The released checkpoint also stores FP8 weights (with explicit exclusions) and adds QK normalization, keeping inference memory footprint distinct from active parameter count.[^report][^config]
 
 ## Multi token prediction: learning and drafting
 
@@ -54,23 +54,23 @@ The MoE path uses smaller experts, sigmoid affinities and per expert routing shi
 </SourceFigure>
 </FocusCanvas>
 
-[Figure 1](#figure-1) is not three parallel guesses from the same hidden state. Each module advances the prediction horizon. Training begins with one module and a loss weight of 0.3, later reduced to 0.1. Expansion to three copies main model weights, briefly freezes the backbone until modules stabilize, then trains jointly. Random initialization converged worse in the reported experiments.[^report]
+In [Figure 1](#figure-1), each MTP module advances the prediction horizon sequentially rather than making three independent guesses from one hidden state. Training starts with one module at loss weight 0.3, later lowered to 0.1. Expanding to three modules copies weights from the main model, briefly freezes the backbone until the new heads stabilize, and then resumes joint training; random initialization converged worse in MiniMax's experiments.[^report]
 
-At inference, a compatible speculative decoder drafts with MTP and verifies through the main model. Correct acceptance and sampling rules matter: the report's quality preservation claim is not permission to accept every draft unconditionally. RL also co-trains draft behavior to reduce mismatch as the main policy changes.[^report]
+At inference, a compatible speculative decoder drafts tokens with MTP and verifies them against the main model. Preserving output quality still relies on standard acceptance and sampling rules rather than trusting drafts unconditionally, and RL co-trains the draft heads so they stay aligned as the main policy evolves.[^report]
 
 ## The data system is part of the model
 
-Software engineering data begins with permissively licensed repository pull requests, then filters tasks and builds reproducible Docker environments. Agents reconstruct problems and tests; validation removes ambiguous, broken or insufficiently testable cases. A merged pull request alone is not a ready made trustworthy training example.[^report]
+Software engineering tasks start from permissively licensed pull requests, then build reproducible Docker environments where agents reconstruct problem statements and tests. Validation filters out ambiguous specs and flaky tests, turning raw pull requests into reliable training examples.[^report]
 
-Application development uses expert specified tasks, rendered interaction feedback and quality evaluation. Terminal tasks involve executable environments. Cowork expands into web research, documents, spreadsheets and slides with domain appropriate verification. These pipelines mix human specifications, synthetic construction, environment feedback and filtering; the report does not disclose every mixture ratio or final instance count.[^report]
+Application development adds expert-specified tasks with rendered UI feedback, terminal tasks run in executable sandboxes, and Cowork covers web research, documents, spreadsheets, and slides with domain-specific checks. These pipelines blend human specifications, synthetic construction, environment feedback, and filtering, though the report does not disclose every mixture ratio or final instance count.[^report]
 
-SFT uses rejection sampled and cleaned interleaved trajectories across chat, reasoning, code and cowork. A trajectory alternates thinking, action and observation instead of putting all reasoning in one opening paragraph.[^report]
+SFT trains on rejection-sampled, cleaned trajectories that interleave thinking, tool actions, and observations across chat, reasoning, code, and Cowork instead of packing all reasoning into a single opening block.[^report]
 
 ## Agent RL: optimize the generation boundary
 
-The LLM is the policy. Tool execution, context rewriting, memory and the agent harness are environment dynamics. Each completion is an action given the actual state presented to the model; whole episode outcomes inform credit assignment. This avoids pretending every agent interaction is one unchanged text prefix.[^report]
+In agent RL, the LLM is the policy while tool execution, context rewriting, memory, and the harness form the environment dynamics. Each completion is an action conditioned on the exact state shown to the model, with whole-episode outcomes driving credit assignment instead of assuming every interaction is a single static text prefix.[^report]
 
-M2 adapts CISPO with detached importance weights clipped between zero and an upper bound, token normalization and reward to go. Rewards combine intermediate behavior, task quality and relative completion time. Speed is rewarded alongside success, not as a substitute for success. Mixed domain batches and curricula vary task difficulty, context lengths and domain proportions to limit specialization losses.[^report]
+M2 adapts CISPO with detached importance weights clipped between zero and an upper bound, token normalization, and reward-to-go. Rewards combine intermediate behavior, task quality, and relative completion time, using speed alongside success so the policy works efficiently without rewarding rushed failures. Mixed-domain batches and curricula vary difficulty, context length, and domain mix to limit forgetting.[^report]
 
 <FocusCanvas label="Original Forge asynchronous agent RL architecture" size="figure">
 <SourceFigure id="figure-2" src="/figures/model-studies/minimax-m2/forge-rl.png" alt="Black box and white box agents connect through a gateway and data pool to separate rollout and training engines; training synchronizes weights back to rollout" minWidth={520}>
@@ -84,27 +84,27 @@ M2 adapts CISPO with detached importance weights clipped between zero and an upp
 </SourceFigure>
 </FocusCanvas>
 
-White box integrations expose context transformations for reconstruction; black box agents only expose the actual completion requests and observations. The framework can train on those observed states without differentiating through arbitrary tools or context management code. This is an interface separation, not a claim that external actions become differentiable.[^report]
+As shown in [Figure 2](#figure-2), Forge decouples the agent harness from the trainer: white-box integrations expose context transformations for reconstruction, while black-box agents simply log requests and observations. Either way, RL optimizes over the model's observed states and completions without needing to differentiate through external tools.[^report]
 
 ## Async scheduling, shared prefixes and cache locality
 
-Strict FIFO can let one slow trajectory block the queue. Fully greedy completion order overrepresents quick, easy tasks. **Windowed FIFO** permits completed trajectories within a bounded window anchored to the oldest active entry, while blocking completions beyond it. The report uses an example window around 30% of the generation queue: a tuning choice, not a universal constant.[^report]
+Strict FIFO lets one slow trajectory stall the queue, while greedy completion order floods training with short, easy tasks. **Windowed FIFO** admits completed trajectories within a bounded window anchored to the oldest active request and pauses completions beyond it. The report illustrates a window around 30% of the generation queue, a practical tuning knob that trades throughput against policy staleness.[^report]
 
-Prefix tree merging computes a shared prefix once, then branches into separate response segments and computes each sample's loss independently. Equivalence requires the correct causal branch masks and sample metadata; unrelated responses must not attend to one another. The reported “up to 40 times” training speedup is a favorable shared prefix workload, not a blanket whole run gain.[^report]
+Prefix tree merging computes shared prefixes once before branching into separate response segments with independent losses, using causal branch masks so sibling responses cannot attend to one another. The reported “up to 40 times” speedup applies to heavily shared-prefix workloads rather than the entire training run.[^report]
 
-MTP speculation, prefill/decode disaggregation and a distributed KV pool reduce rollout waste. The actual improvement depends on draft acceptance, expert communication, prefix reuse and request scheduling, so a small active FFN is not enough to predict serving latency.[^report]
+MTP speculation, prefill/decode disaggregation, and a distributed KV pool further cut rollout waste. End-to-end serving latency still depends on draft acceptance, expert communication, prefix reuse, and scheduling, so small active FFN size alone does not determine speed.[^report]
 
 ## Read the evaluation as a system comparison
 
-The series report compares M2.7 with M2.5 and several hosted baselines under documented harnesses. M2.7 improves Terminal Bench 2.0 from 51.7 to 57.0 and NL2Repo from 26.6 to 39.8, but MMLU Pro falls from 85.2 to 81.8. This is evidence of a changing capability profile, not uniform improvement across every task.[^report]
+The series report compares M2.7 against M2.5 and hosted baselines under documented harnesses. M2.7 lifts Terminal Bench 2.0 from 51.7 to 57.0 and NL2Repo from 26.6 to 39.8, while MMLU Pro dips from 85.2 to 81.8, reflecting a sharper focus on coding and terminal agents rather than uniform gains across general knowledge benchmarks.[^report]
 
-Software benchmarks depend on tool permissions, tests, context and agent scaffolds. Search and office tasks add browser access, judge quality and potentially proprietary environments. The report documents important evaluations, but independent reproduction and a fully released training platform remain outside this study.[^report]
+Software benchmarks depend heavily on tool permissions, tests, context limits, and agent scaffolds, while search and office tasks add browser access, judge quality, and sometimes proprietary environments. Independent reproduction and a fully released training platform remain outside this study.[^report]
 
 ## Operational self evolution, not autonomous weight improvement
 
-M2.7 also helps debug training runs, change configurations and refine agent scaffolds. Researchers set goals, steer the work and review outputs; the policy acts through a harness. This is an operational development loop, not evidence that the released model independently rewrites or improves its own neural weights.[^report]
+M2.7 also helps debug training runs, tune configurations, and refine agent scaffolds. Researchers set goals, steer the workflow, and review outputs while the policy acts through a harness, making this a human-steered engineering loop rather than a model autonomously rewriting its own weights.[^report]
 
-The report tests this pattern on 22 MLE Bench Lite competitions, with three independent 24 hour trials, and reports a 66.6% average medal rate. The outcome depends on the task suite, sandbox, tools, scaffold and allowed compute. It supports iterative ML engineering in that setting, not a universal claim of autonomous scientific discovery.[^report]
+Evaluated across 22 MLE Bench Lite competitions with three independent 24-hour trials each, M2.7 reaches a 66.6% average medal rate. That result demonstrates practical iterative ML engineering within a structured sandbox and compute budget rather than open-ended autonomous scientific discovery.[^report]
 
 ## Licensing and reusable lessons
 

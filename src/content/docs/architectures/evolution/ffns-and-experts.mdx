@@ -1,7 +1,7 @@
 ---
 title: FFNs and Experts
 description: Understand feature gates, sparse routing and the gap between active compute and stored capacity.
-lastUpdated: 2026-10-10
+lastUpdated: 2026-12-13
 ---
 
 import FocusCanvas from '../../../../components/FocusCanvas.astro';
@@ -15,14 +15,19 @@ The two can coexist, but they are not the same mechanism.[^transformer][^glu][^m
 
 ## A feature gate modulates, rather than selects
 
-SwiGLU makes two projections of the same input and multiplies their outputs
-before a final projection. Omitting biases:[^glu]
+SwiGLU projects the same input through two parallel linear layers and
+multiplies their outputs elementwise before projecting back to the residual
+width. Omitting biases, [Equation (1)](#equation-1) shows the transformation:[^glu]
 
 <MathExpression display number="1" tex="\operatorname{SwiGLU}(x)=\bigl(\operatorname{SiLU}(xW_g)\odot xW_u\bigr)W_d,\qquad \operatorname{SiLU}(a)=a\,\sigma(a)" />
 
-x is a row vector of width D. W<sub>g</sub> and W<sub>u</sub> map D to hidden
-width F; W<sub>d</sub> maps F back to D. The symbol ⊙ means elementwise
-multiplication, and σ is the logistic sigmoid.
+Here <MathExpression tex="x" /> is a row vector of width
+<MathExpression tex="D" />, <MathExpression tex="W_g" /> and
+<MathExpression tex="W_u" /> map <MathExpression tex="D" /> to hidden width
+<MathExpression tex="F" />, <MathExpression tex="W_d" /> maps
+<MathExpression tex="F" /> back to <MathExpression tex="D" />,
+<MathExpression tex="\odot" /> is elementwise multiplication, and
+<MathExpression tex="\sigma" /> is the logistic sigmoid.
 
 <FocusCanvas size="diagram" label="SwiGLU projections and multiplicative feature gate">
 <ArchitectureAtlas kind="gate" id="figure-1">
@@ -39,15 +44,17 @@ features without being an expert selection rule.[^glu]
 
 ### Compare gates at a comparable budget
 
-A conventional two projection FFN has about 2DF<sub>dense</sub> weights;
-a gated FFN has about 3DF<sub>gate</sub>. Ignoring biases, equalizing those
-counts gives a local calculation:
+A conventional two-matrix FFN has about <MathExpression tex="2DF_{\mathrm{dense}}" />
+weights, while a three-matrix gated FFN has about
+<MathExpression tex="3DF_{\mathrm{gate}}" />. Setting those parameter counts
+equal gives [Equation (2)](#equation-2):
 
 <MathExpression display number="2" tex="F_{\mathrm{gate}}\approx\frac{2}{3}F_{\mathrm{dense}}" />
 
-The GLU paper uses this width adjustment. Its controlled T5 results support
-gated variants in that setting, not a guarantee that the same activation
-always wins at arbitrary width or training budget.[^glu]
+That is why modern SwiGLU decoders (such as LLaMA and Qwen) often choose an
+intermediate FFN width around <MathExpression tex="\frac{8}{3}D" /> instead of
+the original Transformer's <MathExpression tex="4D" />, keeping the total
+parameter budget matched while gaining multiplicative feature modulation.[^glu]
 
 ## A router chooses separate FFNs
 
@@ -73,27 +80,33 @@ In Mixtral, each expert is itself a SwiGLU FFN. Thus the router in
 [Figure 2](#figure-2) selects entire transformations, while the gate in
 [Figure 1](#figure-1) operates inside each selected transformation.[^mixtral]
 
-For token x, let S(x) be the selected set and g its router logits. A compact
-form of Mixtral's top two normalized mixture is:[^mixtral]
+For token <MathExpression tex="x" />, let <MathExpression tex="S(x)" /> be the
+selected expert set and <MathExpression tex="g" /> its router logits.
+[Equation (3)](#equation-3) gives Mixtral's top-two normalized mixture:[^mixtral]
 
 <MathExpression display number="3" tex="y=\sum_{i\in S(x)}\frac{e^{g_i}}{\sum_{j\in S(x)}e^{g_j}}E_i(x),\qquad |S(x)|=2" />
 
-E<sub>i</sub> is expert i. The weights in this equation sum to one over the
-selected set. Do not assume every other MoE normalizes or selects identically.
+Here <MathExpression tex="E_i" /> is expert <MathExpression tex="i" />, and the
+mixture weights sum to one over the selected set. Other MoE families vary both
+the scoring function (such as sigmoid affinities in DeepSeek-V3) and whether
+routing biases separate expert selection from output weighting.
 
 ## Routing designs differ in meaningful ways
 
-| Design | What changes | Concrete study |
-| --- | --- | --- |
-| Top two from eight experts | A simple sparse replacement for the dense FFN | [Mixtral](/architectures/models/mixtral/)[^mixtral] |
-| Shared plus routed experts | Shared computation runs alongside a selected subset | [DeepSeek-V2](/architectures/models/deepseek-v2/)[^v2] |
-| Bias controlled selection | Balancing biases affect selection, not the output mixing weights | [DeepSeek-V3](/architectures/models/deepseek-v3/)[^v3] |
-| Routed experts without shared experts | Different family members have dense or sparse capacity | [Qwen3](/architectures/models/qwen3/)[^qwen] |
+| Design | Total / active example | What changes | Concrete study |
+| --- | --- | --- | --- |
+| Top-2 from 8 experts | 47B / 13B (~28% active) | Coarse sparse replacement for a dense FFN | [Mixtral](/architectures/models/mixtral/)[^mixtral] |
+| Fine-grained shared + routed | 236B / 21B (~9% active) | Always-on shared experts handle common features while routed experts specialize | [DeepSeek-V2](/architectures/models/deepseek-v2/)[^v2] |
+| Bias-controlled load balance | 671B / 37B (~5.5% active) | Dynamic load biases steer selection without distorting output weights | [DeepSeek-V3](/architectures/models/deepseek-v3/)[^v3] |
+| Routed without shared experts | 235B / 22B (~9% active) | Keeps routing uniform across 128 fine-grained experts (top-8 selected) | [Qwen3](/architectures/models/qwen3/)[^qwen] |
 
-This is a mechanism comparison, not a quality ranking. V3's “auxiliary loss free”
-balancing refers to its main batch balancing method; a small sequence balancing
-loss remains.[^v3] Likewise, GLM-4.5's separately trained reasoning, agentic and
-chat specialists are policies, not its routed FFN experts.[^glm]
+Notice how the active-to-total ratio dropped from **~28%** in Mixtral to
+**~5.5%** in DeepSeek-V3: modern MoEs decouple stored knowledge capacity from
+per-token FLOPs far more aggressively, at the cost of much higher VRAM residency
+and all-to-all dispatch across GPUs. Note that V3's "auxiliary-loss-free"
+balancing still retains a small sequence-level balance term,[^v3] and GLM-4.5's
+separately trained reasoning, agentic and chat specialists are post-training
+policies rather than routed FFN experts.[^glm]
 
 For additional released designs, compare [gpt-oss](/architectures/models/gpt-oss/)
 and the [MiniMax family](/architectures/models/minimax-01/).
