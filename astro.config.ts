@@ -128,6 +128,8 @@ const nimbusConfig = defineNimbusConfig({
             { label: "InternVL 3", link: "/architectures/models/internvl-3/" },
           ] },
         ] },
+        { label: "Decision Models", link: "/decision-models/" },
+        { label: "Full-Duplex Models", link: "/full-duplex-models/" },
         { label: "Document AI", link: "/document-ai/" },
         { label: "YOLO Models", link: "/yolo/" },
         { label: "Knowledge Distillation", collapsed: true, items: [

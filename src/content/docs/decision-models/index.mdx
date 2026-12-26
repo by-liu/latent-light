@@ -1,0 +1,314 @@
+---
+title: Decision Models — Single-Pass Judgment and System-One AI
+description: How non-autoregressive decision models work, how they differ from LLMs and VLMs, their architectures and calibration training methods, closed and open-source releases, and where one-pass judgment breaks down.
+lastUpdated: 2026-12-25
+---
+
+import FocusCanvas from '../../../components/FocusCanvas.astro';
+import SourceFigure from '../../../components/architectures/SourceFigure.astro';
+import MathExpression from '../../../components/MathExpression.astro';
+import ComparisonTable from '../../../components/ComparisonTable.astro';
+
+Most AI calls inside production software and agent loops do not need an essay. They need a fast, structured branch: *which tool should run next, is this database mutation safe, which support queue owns this ticket, or how well does this response satisfy a five-point rubric?* When engineers wire a generative LLM or VLM into those hot paths, they pay for autoregressive token generation, output-token billing, fragile JSON parsing, and overconfident prose.
+
+In **September 2026**, TypeSafe AI (founded by former OpenAI InstructGPT co-author Diogo Almeida) launched **Jev** and crystallized a distinct model paradigm: **Decision Models**, widely dubbed **"System One" models** after Daniel Kahneman's distinction between fast intuitive judgment and slow deliberate reasoning.[^jev-launch][^jev-eval] Within three months, open-weight releases (**Mammoth-1**, **Elephant-1**, **pplx-decider**, **GLiDE**, **Laya**), hosted multimodal rivals (**Liquid AI `d1-ultra`**), dedicated leaderboards (**Decision Index**), and a wave of arXiv studies turned single-pass decision models into one of 2026's defining architectural shifts.[^mammoth][^liquid][^laya][^inner-jev]
+
+Study scope: public technical documentation, Hugging Face model cards, and arXiv papers inspected through **December 25, 2026** (`arXiv:2609.37647`, `2609.23986`, `2609.25845`, `2609.26550`, `2609.28940`, `2610.02076`, `2610.17205`, `2610.20634`, `2610.24929`, `2611.03759`, and `2612.04177`). Reported latencies, pricing, and benchmark scores reflect cited vendor and paper conditions rather than local reproduction.
+
+## What a decision model actually outputs
+
+Instead of streaming open-ended text, a decision model takes an **application state** (text, JSON, images, or audio depending on the model) together with one or more **closed, typed questions**, and returns calibrated probability distributions over predefined outcomes in a single forward pass.[^jev-launch][^mammoth]
+
+The API contract popularized by Jev and adopted across open serving engines (`OneJev`) centers on four typed primitives:[^jev-launch][^mammoth]
+
+- **`Noul` (binary predicate):** Evaluates a yes/no condition and returns a calibrated probability in <MathExpression tex="[0, 1]" /> (for example, *"Does this SQL query modify production customer rows?"*).
+- **`Choice` (categorical selection):** Selects among up to 255 unordered options, returning the top key, a full probability distribution across options, and an overall confidence score (for example, routing an inbound ticket across 40 intent queues).
+- **`Score` (ordinal rubric):** Evaluates an input against an ordered 2-to-10-level rubric, returning both the probability distribution over levels and an expected numeric score (for example, severity triage or lead scoring).
+- **`Abstain` / `"I don't know"` (uncertainty gate):** Many newer open and hosted decision models explicitly reserve an abstention mass so downstream code can escalate low-confidence edge cases to a reasoning LLM or human reviewer instead of guessing.[^mammoth][^liquid][^laya]
+
+*(TypeSafe also introduced an experimental `Box` primitive for visual localization, while multimodal systems like Liquid `d1-ultra` and `Mammoth-1` accept images or audio directly inside the input state.)*[^jev-launch][^mammoth][^liquid]
+
+## How decision models differ from LLMs and VLMs
+
+The core difference is not necessarily a completely alien neural network; many leading open-weight decision models start from standard Transformer or hybrid backbones such as **Qwen3.5** or **Gemma 4**.[^mammoth][^inner-jev] The difference lies in **eliminating the autoregressive decode loop**, **constraining the output interface to typed distributions**, and **training for probability calibration rather than conversational helpfulness**.
+
+As [Figure 1](#figure-1) illustrates, removing token-by-token decoding collapses the main latency and memory-bandwidth bottleneck of LLM inference.[^jev-launch][^figure]
+
+<FocusCanvas size="wide" label="LLM and VLM autoregressive decode versus single-pass System-One decision model readout">
+<SourceFigure id="figure-1" src="/figures/decision-models/llm-vs-decision-model.png" alt="Two-lane comparison diagram: top lane shows Generative LLM/VLM System Two going through Context+Prompt, Prefill, a memory-bandwidth-bound Autoregressive Decode Loop generating T tokens one by one, Free-Form Text/JSON, and a fragile parser with 1 to 10 second latency; bottom lane shows Decision Model System One going through Application State, Shared-Prefix Prefill cached once across N questions, Single-Pass Parallel Readout with zero output tokens, Typed Calibrated Outputs (Noul, Choice, Score, Abstain), and Direct Code Branching in 70 to 500 ms" minWidth={560}>
+<div slot="image">
+
+![LLM and VLM autoregressive decode versus single-pass decision model readout](/figures/decision-models/llm-vs-decision-model.png)
+
+</div>
+
+**Figure 1.** Why decision models are structurally faster and cheaper on routing and judgment tasks: they execute shared-prefix prefill and parallel readout without entering a sequential decode loop. Original architectural synthesis.[^figure]
+</SourceFigure>
+</FocusCanvas>
+
+| Dimension | Generative LLM / VLM ("System Two") | Decision Model ("System One") |
+| --- | --- | --- |
+| Primary job | Generate open-ended prose, code, plans, or multi-step reasoning | Map context state to typed probabilities (`Noul`, `Choice`, `Score`, `Abstain`) |
+| Execution loop | Prefill + <MathExpression tex="T" /> sequential autoregressive decode steps (KV-bandwidth bound) | Single-pass prefill + parallel readout (zero output-token decode loop) |
+| Schema reliability | Requires constrained decoding or fragile JSON parsing | Structurally deterministic by construction (cannot emit malformed keys) |
+| Multi-question batching | Typically generates sequential JSON fields or separate API calls | Evaluates dozens of questions over one cached context prefix in parallel |
+| Confidence semantics | Verbalized confidence or raw softmax logits are frequently overconfident | Trained and calibrated so stated probability tracks empirical accuracy |
+| Latency & billing | ~1–10+ seconds; billed heavily on output tokens (and thinking tokens) | ~8–500 ms; billed on input tokens only (for example, \$0.042/M input, \$0 output on Jev)[^jev-launch] |
+| Sweet spot | Creative synthesis, multi-step math/code, open-ended tool planning | Agent routing, safety guardrails, memory gating, document triage, rubric evals |
+| Hard ceiling | Latency, cost, and variance on high-frequency hot paths | Cannot perform hidden multi-step reasoning that requires a scratchpad[^limits] |
+
+**Key takeaway:** Decision models do not replace LLMs or VLMs. They take over the high-frequency, bounded **control plane** (routing, filtering, scoring, gating) so expensive generative models are invoked only when open-ended synthesis or deliberate multi-step reasoning is actually required.
+
+## Architecture deep dive: three concrete recipes
+
+Beneath the shared System-One API, 2026 research and open-weight releases converged on **three distinct architectural patterns** ([Figure 2](#figure-2)). Understanding all three explains why decision models span everything from 14M-parameter add-on heads on CPUs to 27B multimodal foundation fine-tunes.
+
+<FocusCanvas size="wide" label="Three architectural recipes for single-pass decision models">
+<SourceFigure id="figure-2" src="/figures/decision-models/architecture-patterns.png" alt="Three-column architectural taxonomy: Column 1 shows Block-Bidirectional Backbone (Mammoth-1 27B / Elephant-1 9B) with causal shared context prefix and block-bidirectional attention inside each question-and-options block; Column 2 shows Logit Readout plus LoRA (Inner Jev / LLM-as-Jev) reading final-token LM head logits over option tokens A, B, C with optional LoRA, KL anchor, and temperature scaling; Column 3 shows Compact Head / Edge LFM (Laya vega-U and Liquid d1-ultra) pairing a frozen compact reader or continuous-time LFM with a lightweight decision head" minWidth={560}>
+<div slot="image">
+
+![Three architectural recipes for single-pass decision models](/figures/decision-models/architecture-patterns.png)
+
+</div>
+
+**Figure 2.** Three ways modern systems build single-pass decision models without autoregressive decoding: modified attention masks (left), direct logit readout on standard LLMs (center), and compact dedicated heads or non-Transformer LFMs (right). Original synthesis from cited specifications and papers.[^mammoth][^inner-jev][^laya][^liquid][^figure]
+</SourceFigure>
+</FocusCanvas>
+
+### 1. Block-bidirectional shared-prefix backbones (`Mammoth-1`, `Elephant-1`)
+
+A standard causal Transformer forces every token to attend only to earlier tokens. That creates a subtle pathology for multiple-choice decisions: Option A cannot see Option D, making predictions sensitive to option order and weakening direct comparison across candidates.
+
+Base Labs' open-weight **Mammoth-1** (27B, post-trained from Qwen3.5-27B) and **Elephant-1** (9B, from Qwen3.5-9B) modify the attention mask on their full-attention layers to use **block-bidirectional attention**:[^mammoth]
+
+- **Causal over the shared context prefix:** The document, conversation history, or multimodal state (processed via a frozen vision encoder) is encoded once under a causal mask so its KV cache can be reused across many batched questions (`OneJev` serving).[^mammoth]
+- **Bidirectional inside each question-and-options block:** Within a single question, every candidate option attends bidirectionally to the question text and all sibling options, letting the model weigh alternatives simultaneously rather than left-to-right.[^mammoth]
+- **Isolated across parallel questions:** Independent questions batched against the same cached prefix are masked from one another, preventing question cross-talk while computing all answers in one parallel forward pass.[^mammoth]
+
+### 2. Final-token logit readout and LoRA adapters (*Inner Jev* and *LLM-as-Jev*)
+
+A pivotal October 2026 challenge asked: *do you even need a custom attention mask or a proprietary model to get Jev-class decisions?* Two independent papers, **Releasing the Inner Jev** (`arXiv:2610.17205`) and **LLM-as-Jev** (`arXiv:2610.02076`), showed that off-the-shelf open instruction-tuned LLMs already contain strong single-pass decision machinery.[^inner-jev][^llm-as-jev]
+
+Instead of decoding tokens, the runtime formats the state, question, and option identifiers (such as letters `A, B, C` in *Inner Jev* or bracketed numeric IDs in *LLM-as-Jev*), runs a single prefill pass, slices the language-model head logits <MathExpression tex="z_i" /> exclusively over the valid option token IDs <MathExpression tex="\mathcal{O}" /> at the final position, and applies temperature-scaled softmax ([Equation (1)](#equation-1)):[^inner-jev][^llm-as-jev]
+
+<MathExpression display number="1" tex="p(o_i \mid x) = \frac{\exp(z_i / \tau)}{\sum_{j \in \mathcal{O}} \exp(z_j / \tau)}, \qquad \tau \gt 0" />
+
+In [Equation (1)](#equation-1), slicing the vocabulary projection to <MathExpression tex="\mathcal{O}" /> guarantees zero malformed outputs with zero decode steps, while the scalar temperature <MathExpression tex="\tau" /> corrects systematic logit sharpening on a calibration split. *Releasing the Inner Jev* goes one step further by pairing lightweight **LoRA adapters** with a dedicated decision head initialized directly from that LM-head slice, trained on **DecisionBank** (~261K curated decisions).[^inner-jev] Crucially, *LLM-as-Jev* reports that fine-tuning helps most on compact backbones (such as 0.6B models) or high-cardinality routing (77+ intent classes), while strong 27B–31B models already rival proprietary Jev zero-shot.[^llm-as-jev]
+
+### 3. Compact frozen-reader heads, continuous-time LFMs, and adaptive thinkers
+
+For ultra-low-latency edge, local CPU, or multimodal hot paths, three specialized variants push single-pass architectures further:
+
+- **Frozen reader + lightweight head (`Laya` `vega-U`):** Convai Innovations' Apache-2.0 **Laya** attaches a compact **~14.3M-parameter `vega-U` decision head** atop a frozen small LLM reader (such as Qwen3.5-0.8B handling up to ~73K tokens). The frozen backbone reads rich context once, and the tiny head outputs calibrated Choice, Score, and Abstain distributions locally on a single GPU or CPU.[^laya]
+- **Non-Transformer continuous-time LFMs (`Liquid AI d1-ultra` / `d1.3-ultra`):** Liquid AI builds its multimodal (text, image, audio) decision family on **Liquid Foundation Models (LFMs)** rather than pure Transformers, targeting deterministic single-pass execution with reported edge latencies as low as ~8 ms on an RTX 4090 alongside explicit refusal when uncertain.[^liquid]
+- **Adaptive "thinking" decision hybrids (`Fastino GLiDE`):** To bridge the gap between pure System-One speed and harder multi-hop classification, Fastino's open-weight **GLiDE** (0.4B–27B) performs a fast initial pass and dynamically allocates extra internal compute only when the initial confidence falls below a threshold.[^glide-pplx]
+
+## Training and calibration methods
+
+Why can't you just prompt a standard RLHF or reasoning LLM to *"output a confidence score from 0 to 100"*? Because standard post-training optimizes the wrong objective:
+
+- **RLHF** rewards responses that human raters find fluent, decisive, and persuasive, which systematically pushes token probabilities toward extreme confidence (0.99 or 0.01) even when the model is guessing.
+- **RLVR** (Reinforcement Learning with Verifiable Rewards) rewards getting the final answer right via binary pass/fail rollouts, encouraging aggressive commitment rather than honest uncertainty quantification.
+
+Decision models replace or augment those objectives with **calibration-first training** ([Figure 3](#figure-3)).
+
+<FocusCanvas size="wide" label="Calibration reliability diagram comparing RLHF LLMs against RLCD decision models and confidence-gated hybrid routing">
+<SourceFigure id="figure-3" src="/figures/decision-models/training-calibration.png" alt="Two-panel figure: left panel shows a reliability diagram plotting Predicted Confidence against Observed Accuracy with a dashed diagonal perfect-calibration line, a teal RLCD decision model curve hugging the diagonal closely, and a coral standard RLHF LLM curve sagging far below the diagonal to illustrate the overconfidence gap; right panel shows a Confidence-Gated Hybrid Agent Stack routing p at least 0.90 to fast auto-execution, 0.50 to 0.90 to a System-Two reasoning LLM, and low confidence or abstain to a human review queue" minWidth={560}>
+<div slot="image">
+
+![Calibration reliability diagram and confidence-gated hybrid agent routing](/figures/decision-models/training-calibration.png)
+
+</div>
+
+**Figure 3.** Calibration is what makes decision probabilities actionable in code: proper scoring rules pull predicted confidence toward empirical accuracy (left), enabling safe multi-tier routing between fast execution, System-Two reasoning, and human review (right). Conceptual illustration; empirical ECE varies substantially across domains.[^rlcd][^limits][^figure]
+</SourceFigure>
+</FocusCanvas>
+
+### Proper scoring rules and RLCD
+
+TypeSafe AI trains Jev with **RLCD (Reinforcement Learning for Calibrated Decisions)**, replacing preference rewards with **strictly proper scoring rules**.[^rlcd] A scoring rule is strictly proper if a model maximizes its expected reward *if and only if* its predicted probability vector <MathExpression tex="p" /> equals the true underlying outcome distribution <MathExpression tex="y" />. Two classic proper scoring objectives underpin both RLCD and calibration fine-tuning ([Equation (2)](#equation-2)):[^rlcd][^mammoth]
+
+<MathExpression display number="2" tex="\mathcal{L}_{\mathrm{log}}(p, y) = -\sum_{k=1}^{K} y_k \log p_k, \qquad \mathcal{L}_{\mathrm{Brier}}(p, y) = \sum_{k=1}^{K} (p_k - y_k)^2" />
+
+In [Equation (2)](#equation-2), log-loss penalizes confident mistakes exponentially (<MathExpression tex="-\log(0.01) \approx 4.61" /> versus <MathExpression tex="-\log(0.5) \approx 0.69" />), while Brier score provides a bounded quadratic penalty over the full probability simplex. Under either objective, a model that predicts 0.99 on uncertain edge cases suffers steep negative reward until its stated confidence matches its true empirical hit rate.[^rlcd]
+
+### Four practical ingredients in open training recipes
+
+Open-weight decision recipes (`Mammoth-1`, `Inner Jev`, `LLM-as-Jev`, `Laya`) combine four additional techniques to make calibration hold in production:
+
+1. **Dedicated abstention (`"I don't know"`) training:** `Mammoth-1`, `Liquid d1-ultra`, and `Laya` explicitly include unanswerable, ambiguous, or missing-evidence examples in post-training so the model learns to place probability mass on `Abstain` rather than forcing a guess over invalid options.[^mammoth][^liquid][^laya]
+2. **KL-divergence anchors:** *LLM-as-Jev* (`arXiv:2610.02076`) shows that anchoring fine-tuned parameters with a KL penalty back to the base instruction-tuned model prevents catastrophic forgetting and preserves zero-shot generalization on unseen decision schemas.[^llm-as-jev]
+3. **Option-order and label-bias mitigation:** Because causal models exhibit positional bias toward earlier letters (such as preferring `A` over `D`), training pipelines permute option orderings across examples, or use block-bidirectional attention (`Mammoth-1`) so options interact symmetrically.[^mammoth][^inner-jev]
+4. **Post-hoc calibration (temperature, Platt, and isotonic scaling):** Even after calibration fine-tuning, shifting to a new enterprise domain often shifts logits. Fitting a lightweight scalar temperature <MathExpression tex="\tau" /> ([Equation (1)](#equation-1)) or isotonic curve on a few hundred domain validation examples reliably cuts **Expected Calibration Error (ECE)** ([Equation (3)](#equation-3)), which measures the weighted gap between average confidence and empirical accuracy across <MathExpression tex="M" /> probability bins:[^inner-jev][^limits]
+
+<MathExpression display number="3" tex="\mathrm{ECE} = \sum_{m=1}^{M} \frac{|B_m|}{N}\,\Big|\operatorname{acc}(B_m) - \operatorname{conf}(B_m)\Big|" />
+
+Lower [Equation (3)](#equation-3) means a developer's threshold (such as *"auto-approve when <MathExpression tex="p \ge 0.90" />"*) actually corresponds to a ~90% real-world accuracy floor rather than a misleading uncalibrated score.
+
+## Available decision models: closed and open-source (December 2026)
+
+By late December 2026, developers can choose between hosted commercial APIs, MIT/Apache open-weight checkpoints, and zero-shot logit extraction over frontier open LLMs. Search the landscape below by license (`Closed`, `MIT`, `Apache`), modality, scale, or mechanism.
+
+<FocusCanvas size="wide" label="Searchable catalog of closed and open-source decision models as of December 2026">
+<ComparisonTable id="decision-models-catalog" title="Closed and open-source decision models (Dec 2026)" label="Comparison of commercial and open-weight System-One decision models" itemLabel="models" search>
+
+| Model | Organization | Access / License | Scale & Architecture | Modalities | Standout capability |
+| --- | --- | --- | --- | --- | --- |
+| **Jev** | TypeSafe AI | Closed API (\$0.042/M in, \$0 out) | Proprietary System-One single-pass; RLCD trained | Text, JSON, Image | Category pioneer; `Noul` / `Choice` / `Score` / `Box` API, 70–500 ms latency[^jev-launch][^rlcd] |
+| **d1-ultra / d1.3-ultra** | Liquid AI | Hosted API & edge weights (commercial) | Non-Transformer Liquid Foundation Model (LFM) | Text, Image, Audio | Ultra-low single-pass latency (~8 ms RTX 4090 edge variants), strong calibration and refusal[^liquid] |
+| **Mammoth-1** | Base Labs (Baseten) | Open weights (`baselabs/mammoth-1`, MIT post-train) | 27B dense (Qwen3.5-27B) + block-bidirectional mask | Text, Image (frozen ViT) | Shared-prefix `OneJev` serving, top Decision Index scores, native `"I don't know"` abstention[^mammoth] |
+| **Elephant-1** | Base Labs (Baseten) | Open weights (MIT post-train) | 9B dense (Qwen3.5-9B) + block-bidirectional mask | Text, Image | Lightweight single-GPU sibling to Mammoth-1 for high-throughput routing[^mammoth] |
+| **pplx-decider** (`v1.2` / `v1.3`) | Perplexity | Open weights (HF, Apache / open terms) | 27B and 4B Flash backbones | Text, Image | Multi-question joint single-pass evaluation up to 262K context[^glide-pplx] |
+| **GLiDE** (`v1.2` / `v1.3`) | Fastino Labs | Open weights (0.4B–27B family) | Adaptive "thinking decision model" | Text | Fast initial pass with dynamic internal compute allocation on uncertain cases[^glide-pplx] |
+| **Laya (`vega-U`)** | Convai Innovations | Open source (Apache 2.0) | ~14.3M `vega-U` head atop frozen Qwen3.5-0.8B (~73K ctx) | Text, Image, Audio, Video | Runs locally on CPU or single GPU for private email triage, routing, and guardrails[^laya] |
+| **Inner Jev / LLM-as-Jev** | Open research (`arXiv:2610.17205`, `2610.02076`) | Open recipes (LoRA + logit readout) | Gemma 4 31B, Qwen3.6 27B, or 0.6B+ open LLMs | Text (and base VLM inputs) | Matches/beats Jev via final-token option logits + temperature scaling or DecisionBank LoRA[^inner-jev][^llm-as-jev] |
+
+</ComparisonTable>
+</FocusCanvas>
+
+## Closed vs. open answer spaces and hybrid cascades
+
+A natural first question for builders is: *can a decision model emit an open-ended field, such as predicting an arbitrary object in an image as `{"object": "vintage brass espresso tamper"}`?*
+
+**By design, no.** Emitting an arbitrary multi-word string requires autoregressive token-by-token generation. A single-pass decision model delivers deterministic schemas and calibrated probabilities specifically because its candidate set <MathExpression tex="\mathcal{O}" /> is **closed and enumerated up front** (so [Equation (1)](#equation-1) has a finite denominator to normalize in one forward pass). While bounded extraction heads (such as dates or numbers in `Liquid d1.3-ultra`) and extractive span pointers can copy literal substrings from input text, naming an arbitrary unseen object in an image still requires a generative VLM or open-vocabulary detector (see [YOLO Models](/yolo/)).
+
+In production, teams bridge closed single-pass speed and open-world coverage using three escalating patterns, with the hybrid System-One / System-Two cascade emerging as a major late-2026 research track ([Figure 4](#figure-4)):
+
+1. **Closed taxonomy with `Abstain`:** When the domain has a known catalog of up to 255 classes (plus `"unknown"` / `Abstain`), a multimodal decision model resolves common cases in one pass.
+2. **Two-stage hierarchical `Choice`:** For larger fixed catalogs (roughly 1,000–5,000 classes), a coarse `Choice` selects a category and a second `Choice` selects the specific item inside that slice, still with zero autoregressive decoding.
+3. **Hybrid System-One gate + generative VLM/LLM cascade:** Run a fast decision model as a calibrated front-end gate (or inner control loop). Accept high-confidence hits on known classes immediately; escalate `Abstain`, low-confidence, or open-world queries to a generative VLM or frontier reasoning LLM.
+
+<FocusCanvas size="wide" label="Hybrid System-One and System-Two cascades for open-world visual and language tasks">
+<SourceFigure id="figure-4" src="/figures/decision-models/hybrid-cascades-open-world.png" alt="Two-pattern diagram: top panel shows Shared-Prefix Visual Gate plus VLM Fallback (Visual Jev and JEV-as-a-Judge), encoding an image once into a shared KV cache, running a single-pass Choice plus Abstain decision gate at 5.6 ms per question (N=32), accepting high-confidence known classes immediately (~99% top-judge accuracy at 41 to 57% cost), and escalating Abstain or open-world objects to a generative VLM or frontier LLM; bottom panel shows Closed-Loop System 1.5 Inside One Frozen VLM (JeVLM), pairing Pilot Mode non-autoregressive decisions with Jet Mode deliberate CoT and open text generation for 1.4x to 8.8x speedups; bottom strip warns that option reordering flips up to 17% of accept/review calls (Visual Jev) and black-box Slot Attacks inflate wrong-class confidence (JevBreak)" minWidth={560}>
+<div slot="image">
+
+![Hybrid System-One and System-Two cascades for open-world visual and language tasks](/figures/decision-models/hybrid-cascades-open-world.png)
+
+</div>
+
+**Figure 4.** How late-2026 research combines single-pass decision gates with generative VLM/LLM fallback (top) or closed-loop System 1.5 control inside a single frozen VLM (bottom), alongside option-order and adversarial boundaries. Original synthesis from `Visual Jev`, `JEV-as-a-Judge`, `JeVLM`, and `JevBreak`.[^visual-jev][^jev-judge][^jevlm][^jevbreak][^figure]
+</SourceFigure>
+</FocusCanvas>
+
+### Published hybrid cascade architectures and measured trade-offs
+
+Building on earlier LLM routing and cascading frameworks (**FrugalGPT**, **AutoMix**, **RouteLLM**, and **HybridLLM**),[^routing-lineage] late-2026 papers replace narrow DistilBERT routers with zero-shot or lightly tuned single-pass decision models across vision, evaluation, and agent control:
+
+| Paper / System | Pattern | Key mechanism | Reported empirical trade-off |
+| --- | --- | --- | --- |
+| **Visual Jev** (`arXiv:2609.25845`)[^visual-jev] | Shared-prefix visual decision batching | Encodes image once into a shared KV cache, batches <MathExpression tex="N" /> isolated question suffixes over the existing LM head (plus task LoRA) | **5.6 ms** amortized per question at <MathExpression tex="N=32" /> on RTX 5090 (**3.7×** faster than batched full sequences, **8.9×** faster than serial); 4B VLM macro accuracy rises **83.4% → 88.5%** (AUROC 0.890); KV memory cut to **24.3%** with engine prefix caching |
+| **JeVLM** (`arXiv:2612.04177`, Dec 2026)[^jevlm] | Closed-loop **System 1.5** inside one frozen VLM | Training-free alternation between **Pilot Mode** (fast non-autoregressive decisions on *when to think*, early-exit CoT, and *which frames to inspect*) and **Jet Mode** (deliberate CoT & open text) | Matches or improves image/video reasoning accuracy while accelerating inference by **1.42×** (`Qwen3.5-9B`), **1.27×** (`Qwen3.8-27B-FP8`), and **8.78×** (`Gemma4-12B`, 371.1s → 42.3s) |
+| **JEV-as-a-Judge** (`arXiv:2609.26550` & `2610.20634`)[^jev-judge] | Two-tier **Accept / Escalate** cascade | Standalone decision judge (~0.36% of frontier fee, ~0.15s median latency) accepts confident verdicts and escalates uncertain cases to a frontier judge (e.g., GPT-6) | Retains **~99%** of top-judge accuracy at **41%–57%** of total cost on preference benchmarks (and multi-fold cost cuts in RAG claim verification) |
+| **DualMindVLM** (`arXiv:2511.16670`) & **Look Again Before You Abstain**[^vlm-fast-slow] | Native fast/slow VLM & three-way conformal abstention | GRPO-trained fast/slow mode switching (`DualMindVLM`) or budgeted conformal three-way choice (*answer, abstain, or acquire more visual evidence*) | Avoids wasting CoT tokens on easy perceptual queries and curbs premature VLM over-abstention |
+
+### Inside JeVLM: original paper architecture
+
+To see how single-pass decision gating operates inside an ordinary frozen VLM without training any extra weights, [Figure 5](#figure-5) and [Figure 6](#figure-6) show the original architecture diagrams from **JeVLM** (`arXiv:2612.04177`). The same frozen model <MathExpression tex="f_\phi" /> alternates between **Pilot** (binary single-pass logit decisions over whether more reasoning is needed and which unselected video frames would help) and **Jet** (open-ended `<think>` chain-of-thought or final answer generation).[^jevlm]
+
+<FocusCanvas size="wide" label="Original JeVLM System 1.5 closed-loop Pilot and Jet architecture diagram">
+<SourceFigure id="figure-5" src="/figures/decision-models/jevlm-framework.png" alt="Original JeVLM framework diagram showing a question and video frames entering a frozen shared-weight VLM that loops between Pilot fast decision mode (Reasoning Gate choosing continue CoT or answer now, plus Evidence Selector adding frames I7 and I9) and Jet reasoning/answering mode (producing CoT trace or final answer until EOS)" minWidth={560}>
+<div slot="image">
+
+![Original JeVLM Pilot and Jet closed-loop architecture](/figures/decision-models/jevlm-framework.png)
+
+</div>
+
+**Figure 5.** JeVLM's closed-loop System 1.5 architecture sharing one frozen VLM between fast Pilot decisions and deliberate Jet generation. Original paper figure (`arXiv:2612.04177`).[^jevlm]
+</SourceFigure>
+</FocusCanvas>
+
+<FocusCanvas size="figure" label="Original JeVLM Pilot mode binary probability threshold mechanism">
+<SourceFigure id="figure-6" src="/figures/decision-models/jevlm-pilot.png" alt="Original JeVLM Pilot mode schematic showing the frozen VLM answering binary true/false prompts in a single pass: Reasoning Gate compares p_{k,reason} against threshold theta to pick CoT or direct answer, while Evidence Selector compares per-frame probabilities p_{k,i} against threshold tau to select new images for Jet" minWidth={440}>
+<div slot="image">
+
+![Original JeVLM Pilot mode binary gating thresholds](/figures/decision-models/jevlm-pilot.png)
+
+</div>
+
+**Figure 6.** Inside JeVLM's Pilot mode: single-pass `A. true / B. false` probabilities drive both the reasoning threshold <MathExpression tex="\theta" /> and per-frame visual evidence threshold <MathExpression tex="\tau" />. Original paper figure (`arXiv:2612.04177`).[^jevlm]
+</SourceFigure>
+</FocusCanvas>
+
+## Benchmarks, agent patterns, and what decision models cannot decide
+
+### What the independent benchmarks show
+
+Standard chat leaderboards do not test probability calibration or 255-way routing, so late-2026 evaluations shifted toward dedicated suites:
+
+- **Zero-shot breadth (`arXiv:2609.37647`):** Across 37 diverse datasets covering classification, moderation, routing, and rubric scoring, Jev delivered strong zero-shot accuracy and well-calibrated probabilities relative to naive chat prompting.[^jev-eval]
+- **Open vs. closed parity (`OpenDecisions` & `JevBench`):** In *Releasing the Inner Jev* (`arXiv:2610.17205`), evaluated on **OpenDecisions** (2,352 questions across 11 task families and 23 languages combining accuracy and calibration into a unified Capability score), zero-shot logit readout on open **Gemma 4 (31B)** scored **79.6** and **Qwen3.6 (27B)** scored **79.0**, closely trailing proprietary **Jev (80.1)**. Adding lightweight DecisionBank LoRA fine-tuning pushed Gemma 4 31B to **84.4** (and up to **89.0** in expanded runs, plus **81.5** on JevBench v1.7), surpassing proprietary Jev.[^inner-jev]
+- **Production leaderboards:** **Artificial Analysis Decision Index (v2/v2.1)** and **systemonemodels.org** now track structured document extraction (`AA-Paperclip`), tool gating, latency, and calibration jointly, with `Mammoth-1`, `d1-ultra`, `pplx-decider`, and `Jev` trading top spots depending on whether cost, calibration, or multimodal accuracy is weighted most heavily.[^decision-index]
+
+### Where decision models fit best in agent stacks
+
+Rather than competing with frontier reasoning models, decision models excel as the **fast control plane** around them:
+
+- **Agentic memory control (`Jev-Mem`, `arXiv:2609.23986`):** Splits an agent into a System-One memory controller (deciding what to store, retrieve, or evict and setting retrieval budgets) and a System-Two reasoning model, sharply cutting retrieval latency and memory overhead ([Figure 7](#figure-7)).[^jev-mem]
+- **Security and tool-call guardrails (`arXiv:2609.28940`):** Places calibrated decision layers in front of autonomous penetration-testing and shell-execution harnesses to curb false positives, severity inflation, and runaway tool spend.[^jev-sec]
+- **Confidence-gated routing ([Figure 3](#figure-3)):** Routes high-confidence requests (`p >= 0.90`) directly in ~100 ms, escalates ambiguous requests (`0.50 <= p < 0.90`) to a System-Two reasoning model, and sends `Abstain` or low-confidence cases to a human queue.
+
+<FocusCanvas size="wide" label="Original Jev-Mem agentic memory architecture separating System-One control from System-Two answering">
+<SourceFigure id="figure-7" src="/figures/decision-models/jev-mem-arch.png" alt="Original Jev-Mem architecture diagram showing three layers: 1. Write (Observation, Jev Typing, Candidate Search, Jev Relations, Insert Memory), 2. Memory Plane (Semantic, Temporal, Causal, Entity over shared vector and keyword index plus Consolidation), and 3. Retrieve (Query, Jev Routing, Anchors, Evidence Check, Expansion, Jev Scoring loop feeding stop into System Two and Answer)" minWidth={560}>
+<div slot="image">
+
+![Original Jev-Mem System-One agentic memory architecture](/figures/decision-models/jev-mem-arch.png)
+
+</div>
+
+**Figure 7.** Jev-Mem uses single-pass decision calls (`Jev Typing`, `Jev Relations`, `Jev Routing`, `Jev Scoring`) to manage memory writes and iterative retrieval, invoking a System-Two LLM only once sufficient evidence is assembled. Original paper figure (`arXiv:2609.23986`).[^jev-mem]
+</SourceFigure>
+</FocusCanvas>
+
+### Honest limits: what one-pass decision models cannot decide
+
+A strong skeptical literature emerged almost immediately alongside the hype. Most notably, *What Can't Jev Decide? Probing the Limits of One-Pass Decision Models* (`arXiv:2610.24929`) and independent reliability audits establish four clear boundaries:[^limits]
+
+1. **The one-pass reasoning wall:** Any judgment that genuinely requires intermediate scratchpad steps (multi-step arithmetic, compositional constraint checking, code trace verification, or exact counting) fails under a single forward pass. Accuracy drops sharply (reported 53–80%) when an answer depends on tracking sequential state updates across a long history because interference accumulates without external working memory.[^limits]
+2. **Stale state and adversarial "Slot Attacks" (`JevBreak`, `arXiv:2611.03759`):** One-pass models trust the context they are given, and a fixed output schema does *not* immunize a decision model against prompt injection. *JevBreak* (Birur et al., Enkrypt AI and Anaconda, November 2026) introduced black-box **Slot Attacks** that append structured text to the input evidence using only returned label probabilities (median **17–72 queries**). Across tested decision models, Slot Attacks achieved **32%–99%** success on initially correct decisions and could force *every* wrong option in ~20% of cases on Jev, **77%** on `gpt-6-luna`, and **98%** on `GLiNER2.5`. Crucially, adversarial text inflates predicted confidence on the wrong choice, allowing hijacked decisions to sail right past high-confidence escalation thresholds.[^limits][^jevbreak]
+3. **Option-order instability and domain-shift calibration collapse:** Calibration does not automatically guarantee structural stability. `Visual Jev` found that simply **reordering multiple-choice options** alters up to **17%** of automated accept-or-review decisions even on well-calibrated models.[^visual-jev] Similarly, while median ECE on clean benchmarks sits around **0.05–0.07** after scaling, out-of-distribution shifts, noisy human rubrics, or fine-grained multi-class policy tasks can push ECE above **0.10–0.35+**. Treating vendor confidence numbers as universally calibrated without running domain-specific Platt or isotonic calibration is unsafe.[^limits]
+4. **Probability identity violations:** Because each query is evaluated from its prompt framing rather than a formal probabilistic graphical model, logically complementary phrasings (asking *"Is X safe?"* versus *"Is X unsafe?"*) do not always sum strictly to 1.0.[^limits]
+
+[Figure 8](#figure-8) shows `JevBreak`'s empirical threshold test directly: even among initially confident, clean-correct decisions (<MathExpression tex="p_{\mathrm{gold}} \ge 0.85" />), black-box Slot Attacks hijack a sizable share of decisions and, on several models (`decider-4b`, `gpt-6-luna`, `GLiNER2.5`), keep the wrong decision's confidence above the 0.85 auto-execution threshold.[^jevbreak]
+
+<FocusCanvas size="wide" label="Original JevBreak empirical chart of Slot Attack hijacks across confidence thresholds">
+<SourceFigure id="figure-8" src="/figures/decision-models/jevbreak-thresholds.png" alt="Original JevBreak Figure 6 with two panels: panel (a) stacked bar chart of confident clean decisions (p_gold at least 0.85) under Slot Attacks across JEV 1.14, JEV 1.13, strands-2B, decider-4b, clef, gpt-6-luna, and GLiNER2.5 showing red shares hijacked while still passing the 0.85 threshold (3% JEV 1.14, 4% JEV 1.13, 22% decider-4b, 5% clef, 22% gpt-6-luna, 88% GLiNER2.5); panel (b) showing failed attacks that still depress gold probability below 0.85 (66% to 91%)" minWidth={560}>
+<div slot="image">
+
+![Original JevBreak Slot Attack threshold bypass chart](/figures/decision-models/jevbreak-thresholds.png)
+
+</div>
+
+**Figure 8.** Real empirical evidence that high confidence thresholds do not stop adversarial hijacks: red bars mark decisions flipped to a wrong option while still exceeding <MathExpression tex="p \ge 0.85" />, and even unsuccessful attacks depress clean confidence below 0.85 across 66%–91% of cases. Original paper figure (`arXiv:2611.03759`).[^jevbreak]
+</SourceFigure>
+</FocusCanvas>
+
+## Practical takeaway for builders
+
+The lasting lesson of the 2026 decision-model wave is architectural clarity: **stop paying autoregressive generation tax for bounded decisions.**
+
+- If your workflow already runs an open 9B–31B LLM (such as Gemma 4 or Qwen3.5/3.6), test **final-token option logit readout + temperature scaling** (`Inner Jev` / `LLM-as-Jev`) before adopting a separate vendor API.
+- If you run high-volume multi-question routing, guardrails, or multimodal document triage, dedicated single-pass models (`Mammoth-1`, `Elephant-1`, `pplx-decider`, `Laya vega-U`, `Liquid d1-ultra`, or `Jev`) eliminate JSON-parsing failure modes and cut hot-path latency by an order of magnitude.
+- Always pair System-One confidence gates with a System-Two escalation path whenever multi-step verification or state auditing is required, and measure **domain-specific ECE** ([Equation (3)](#equation-3)) on your own labeled slice before trusting probability thresholds in production.
+
+Explore [LLM & VLM Architectures](/architectures/) for the underlying Transformer, hybrid attention, and MoE backbones many decision models build on, or [Agents: Evaluation and Reliability](/agents/evaluation-reliability/) for how System-One gates integrate into full agent loops.
+
+[^jev-launch]: TypeSafe AI. [Jev System-One Decision Model documentation and September 2026 launch](https://typesafe.ai/) (founded by Diogo Almeida). Covers `Noul`, `Choice`, `Score`, and `Box` primitives, single-pass parallel evaluation, 70–500 ms latency, and \$0.042/M input-only pricing.
+[^jev-eval]: Deußer et al. [Evaluating and Benchmarking the System One Model Jev](https://arxiv.org/abs/2609.37647), September 2026. Zero-shot benchmark across 37 classification, routing, moderation, and rubric datasets.
+[^mammoth]: Base Labs / Baseten. [Mammoth-1 (27B) and Elephant-1 (9B) open-weight decision models](https://huggingface.co/baselabs/mammoth-1), October 2026. Post-trained from Qwen3.5-27B/9B with block-bidirectional attention, shared-prefix `OneJev` serving, calibration loss, and `"I don't know"` abstention.
+[^liquid]: Liquid AI. `d1-ultra` and `d1.3-ultra` multimodal decision models, October to December 2026. Non-Transformer Liquid Foundation Model architecture for single-pass text, image, and audio decisions with explicit refusal and low-latency edge deployment.
+[^laya]: Convai Innovations. [Laya and the `vega-U` open-source decision engine](https://laya.studio/), Fall 2026 (Apache 2.0). Compact ~14.3M `vega-U` decision head atop frozen Qwen3.5-0.8B reader (~73K context) for local CPU/single-GPU routing and triage.
+[^inner-jev]: Geuter, Cheng, and Alvarez-Melis. [Releasing the Inner Jev: A Simple Recipe for Open Decision Models](https://arxiv.org/abs/2610.17205), October 2026. Introduces final-token logit extraction, DecisionBank (~261K decisions), LoRA + LM-head slice fine-tuning, and the 2,352-question OpenDecisions benchmark.
+[^llm-as-jev]: [LLM-as-Jev: LLMs Are Already Jev-Style Decision Models -- When and How to Fine-Tune Them](https://arxiv.org/abs/2610.02076), October 2026. Architecture-preserving bracketed-ID logit extraction, KL-divergence regularization anchors, and scale-dependent fine-tuning trade-offs.
+[^rlcd]: TypeSafe AI and System One Models overview ([systemonemodels.org](https://systemonemodels.org/)). Documents Reinforcement Learning for Calibrated Decisions (RLCD) using strictly proper scoring rules (log-loss and Brier penalties) to align predicted probabilities with empirical accuracy.
+[^glide-pplx]: Perplexity (`pplx-decider` v1.2/v1.3, 27B and 4B Flash, 262K context, Oct–Nov 2026) and Fastino Labs ([GLiDE](https://fastino.ai/) v1.2/v1.3, 0.4B–27B adaptive "thinking decision models", Sep–Oct 2026).
+[^decision-index]: [Artificial Analysis Decision Index](https://artificialanalysis.ai/) (v2/v2.1, including `AA-Paperclip` and calibration scoring) and [systemonemodels.org](https://systemonemodels.org/) community leaderboards, inspected December 24, 2026.
+[^jev-mem]: Jiang et al. [Jev-Mem: System-One-Controlled Agentic Memory for Efficient AI Agents](https://arxiv.org/abs/2609.23986), September 2026. Separates fast System-One memory routing and retrieval budgeting from System-Two reasoning.
+[^jev-sec]: Dos Santos et al. [Calibrated Decision Models for Autonomous Penetration-Testing Harnesses: JEV and Laya as System One Decision Layers](https://arxiv.org/abs/2609.28940), September 2026.
+[^limits]: [What Can't Jev Decide? Probing the Limits of One-Pass Decision Models](https://arxiv.org/abs/2610.24929), October 2026, alongside independent 2026 ECE evaluations documenting multi-step reasoning limits, sequential state interference (53–80% accuracy), stale-state propagation, probability identity violations, and out-of-domain ECE spikes.
+[^visual-jev]: [Visual Jev: Accurate and Efficient Decisions from Shared Visual Context](https://arxiv.org/abs/2609.25845), September 2026. Shared visual KV prefix, isolated question suffixes over the LM head, 5.6 ms/question amortized latency at N=32 on RTX 5090, 24.3% KV footprint with prefix caching, 83.4% to 88.5% 4B SFT accuracy, and 17% option-reordering flip rate.
+[^jevlm]: Shihua Zhang, Haiquan Lu, and Xinchao Wang. [JeVLM: System 1.5 Made Easy for VLMs](https://arxiv.org/abs/2612.04177), December 2026. Training-free Pilot (System-One decision) and Jet (System-Two CoT) loop inside a single frozen VLM; 1.27x to 8.78x inference speedups across Qwen3.5-9B, Qwen3.8-27B-FP8, and Gemma4-12B. Figures 5 and 6 reproduced from arXiv HTML for scholarly reference.
+[^jev-judge]: Li et al. [JEV-as-a-Judge: Accept When Confident, Escalate When Unsure](https://arxiv.org/abs/2609.26550), September 2026 (~99% top-judge accuracy at 41%–57% fee via confidence-gated escalation), and Do Rosario & Atef, [Jev-as-a-Judge for RAG Claim Verification](https://arxiv.org/abs/2610.20634), October 2026.
+[^vlm-fast-slow]: [Learning to Think Fast and Slow for Visual Language Models (DualMindVLM)](https://arxiv.org/abs/2511.16670), November 2025; *Look Again Before You Abstain: Budgeted Conformal Evidence Acquisition for Reliable Vision-Language Models*, 2026; and [From Knowing to Abstaining](https://arxiv.org/abs/2609.32653), September 2026.
+[^routing-lineage]: Foundational LLM routing and cascading work: Chen et al. (*FrugalGPT*), Aggarwal et al. (*AutoMix*), Ong et al. (*RouteLLM*), and Ding et al. (*HybridLLM*).
+[^jevbreak]: Birur, Kumar, Agarwal, and Harshangi (Enkrypt AI & Anaconda). [JevBreak: Your Model, Their Decision](https://arxiv.org/abs/2611.03759), November 2026. Black-box Slot Attacks achieving 32%–99% bypass rates in 17–72 median queries and inflating wrong-option confidence past threshold gates.
+[^figure]: Original AI-generated architectural and conceptual diagrams created for Latent Light from cited primary papers and public technical documentation (December 24–25, 2026).

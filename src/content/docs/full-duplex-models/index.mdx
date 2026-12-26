@@ -1,0 +1,234 @@
+---
+title: Full-Duplex Models — Synchronous Speech, Vision, and Real-Time Action
+description: How full-duplex multimodal models replace turn-based voice pipelines and screenshot loops with concurrent audio-visual-action streaming, covering Moshi, PersonaPlex, Qwen-Omni, MiniCPM-o, OpenAI Skydive, and MiniSkydive.
+lastUpdated: 2026-12-25
+---
+
+import FocusCanvas from '../../../components/FocusCanvas.astro';
+import SourceFigure from '../../../components/architectures/SourceFigure.astro';
+import MathExpression from '../../../components/MathExpression.astro';
+import ComparisonTable from '../../../components/ComparisonTable.astro';
+
+Most AI interfaces still behave like a walkie-talkie. In voice assistants, you finish speaking, wait for speech-to-text, wait for an LLM to finish decoding, and wait for text-to-speech to play back before the next turn begins. In desktop computer-use agents, the loop is even slower: capture a static screenshot, wait for a model to reason and emit one click, wait for the screen to settle, and repeat.
+
+On **December 14, 2026** (macOS, followed by Windows on December 18), OpenAI released **Skydive** alongside **GPT-Live-1.2**, pushing **full-duplex models** (*Full-Duplex Multimodal Models* / *Full-Duplex Real-Time Agents*) into the center of AI architecture discussions.[^skydive] Instead of discrete request-response turns, a full-duplex system ingests live screen video and user audio **continuously and concurrently** while emitting speech and desktop actions along the same timeline. You can interrupt mid-click, steer a task out loud while the cursor is moving, and collaborate at **17×–26×** the action speed of screenshot-loop agents.[^skydive][^duplexcua]
+
+Study scope: primary arXiv papers, official technical documentation, and Hugging Face model cards inspected through **December 25, 2026** (`arXiv:2410.00037`, `2509.14515`, `2509.17765`, `2602.06053`, `2604.27393`, `2606.19453`, `2609.25611`, `2612.32416`, and `2612.35593`, plus OpenAI Skydive / GPT-Live-1.2 release documentation). Reported latencies and speedups reflect cited vendor and paper conditions rather than local reproduction.
+
+## What "full-duplex" means in AI
+
+Borrowed from telecommunications, **half-duplex** means only one party transmits at a time (a walkie-talkie), while **full-duplex** means both sides transmit and receive simultaneously on a shared clock (a phone call or two people looking at the same monitor).
+
+As [Figure 1](#figure-1) illustrates, shifting from a half-duplex pipeline to a full-duplex model removes the dead waiting gaps between perception, reasoning, speech, and action.[^survey-25][^survey-26][^figure]
+
+<FocusCanvas size="wide" label="Half-duplex turn-based pipeline versus full-duplex concurrent multimodal and action streaming">
+<SourceFigure id="figure-1" src="/figures/full-duplex-models/half-vs-full-duplex-timeline.png" alt="Two-panel timeline diagram along a shared Time axis: top panel shows a Half-Duplex Turn-Based Pipeline with serial waiting gaps (User Speaks or Screenshot Taken, Wait for Silence or Upload, ASR plus LLM Prefill and Decode, Blocked Cannot Interrupt, TTS Speaks or Single Click Executed, Wait for Screen Refresh, Next Screenshot) with 1 to 5s+ turn latency; bottom panel shows a Full-Duplex Model running four concurrent tracks (Screen Video In, User Audio In, Inner Monologue plus Speech Out, Action Token Out) where a coral barge-in command ('Wait, stop, open the other file!') triggers an instant mid-action redirect across speech and action tracks in under 200 ms" minWidth={560}>
+<div slot="image">
+
+![Half-duplex turn-based pipeline versus full-duplex multimodal streaming](/figures/full-duplex-models/half-vs-full-duplex-timeline.png)
+
+</div>
+
+**Figure 1.** Half-duplex request-response pipelines serialize perception and generation, blocking mid-action correction (top). Full-duplex models align input and output streams on a shared clock so speech and desktop actions pivot within ~200 ms on user barge-in (bottom). Original conceptual synthesis.[^figure]
+</SourceFigure>
+</FocusCanvas>
+
+| Dimension | Half-Duplex / Turn-Based Pipeline | Full-Duplex Speech (S2S) | Full-Duplex Multimodal + Action (Omni / CUA) |
+| --- | --- | --- | --- |
+| Interaction model | Sequential request-response (ASR → LLM → TTS or screenshot → click) | Concurrent listening and speaking on a fixed audio clock | Concurrent screen video + user voice + speech + mouse/keyboard actions |
+| Interruption (`barge-in`) | Fragile external VAD cutoff; drops half-generated turns | Native mid-sentence yielding, backchanneling (`"uh-huh"`), and overlap | Instant mid-action redirection while cursor/UI tasks are in flight |
+| Typical response latency | ~1–5+ seconds per turn | ~70–200 ms (for example, PersonaPlex, Moshi)[^moshi][^personaplex] | Sub-200 ms vocal/steering pivot; 17×–26× faster CUA actions[^skydive] |
+| Inference state | Stateless per turn or re-prefilled full conversation | Continuous stateful KV cache + attention sinks | Stateful sliding KV cache + visual patch pruning + rolling compaction |
+| Primary bottleneck | Pipeline handoff lag and rigid turn-taking | Preserving reasoning depth under an 80 ms frame clock | Infinite-stream memory growth, stale UI coordinates, and action safety |
+
+Full-duplex AI evolved in two distinct waves:
+
+1. **Wave 1 (2024–early 2026), Full-Duplex Speech ("listen while speaking"):** Pioneered by Kyutai's open-source **Moshi** (`arXiv:2410.00037`) and **GPT-4o** voice mode, then expanded into controllable open weights with **NVIDIA PersonaPlex** (7B, Feb 2026) and **Gemini Live Duplex**.[^moshi][^personaplex]
+2. **Wave 2 (mid–late 2026), Full-Duplex Audio-Visual + Actions ("see, listen, speak, and act together"):** Driven by omni-modal streaming models (**MiniCPM-o 4.5**, **Qwen3-Omni / Qwen3.8-Omni**) and crystallized by **OpenAI Skydive / GPT-Live-1.2** and open-source desktop counterparts like **MiniSkydive** (`arXiv:2612.35593`).[^skydive][^minicpmo][^qwen38omni][^miniskydive]
+
+## Core architectures: how models listen, see, and act at once
+
+Surveys of full-duplex systems (`arXiv:2509.14515` and `arXiv:2606.19453`) group architectures into three primary design families: **audio-native multi-stream Transformers**, **decoupled Thinker-Talker omni models**, and **stateful computer-use systems** pairing a fast duplex frontend with asynchronous System-Two reasoning.[^survey-25][^survey-26]
+
+All three solve the same underlying probabilistic problem: instead of conditioning a full response on a completed prompt, the model advances along a discrete wall-clock tick <MathExpression tex="t = 1, 2, \dots" /> (for example, 12.5 Hz / 80 ms per step in Mimi audio codecs). At every tick <MathExpression tex="t" />, given the incoming user streams <MathExpression tex="u_{\le t}" /> (audio frames, changed video patches, accessibility diffs) and prior system outputs <MathExpression tex="s_{\lt t}" />, the model jointly predicts its synchronized output streams <MathExpression tex="s_t" /> (inner monologue text, acoustic codebooks, and optional action or `<noop>` tokens) ([Equation (1)](#equation-1)):[^moshi][^survey-26]
+
+<MathExpression display number="1" tex="P(s_{1:T} \mid u_{1:T}) = \prod_{t=1}^{T} P\!\left(s_t^{\mathrm{text}},\, s_t^{\mathrm{audio}},\, s_t^{\mathrm{act}} \;\middle|\; u_{\le t},\, s_{\lt t}\right)" />
+
+Because every tick emits either content or an explicit silence/no-action token, **turn-taking stops being an external heuristic and becomes a learned token prediction**.
+
+### 1. Audio-native multi-stream RQ-Transformers (`Moshi` and `PersonaPlex`)
+
+Kyutai's **Moshi** (`arXiv:2410.00037`) established the foundational open architecture for end-to-end full-duplex speech ([Figure 2](#figure-2)). Incoming 24 kHz user audio is compressed by the streaming **Mimi** neural audio codec into 12.5 Hz discrete token frames (one semantic codebook plus acoustic codebooks). A 7B **Helium Temporal Transformer** models time across steps while a smaller **Depth Transformer** predicts the parallel codebook hierarchy within each 80 ms step.[^moshi]
+
+Moshi's key stability insight is **Inner Monologue**: the model predicts its own time-aligned text tokens slightly ahead of its acoustic audio tokens on a parallel stream. Predicting text first keeps factual accuracy and linguistic coherence high without reverting to a slow ASR → LLM → TTS relay.[^moshi]
+
+<FocusCanvas size="wide" label="Original Moshi RQ-Transformer architecture with Mimi codec and Inner Monologue">
+<SourceFigure id="figure-2" src="/figures/full-duplex-models/moshi-arch.png" alt="Original Moshi architecture diagram showing 24 kHz audio encoded at 12.5 Hz via Mimi into parallel streams (User audio input, Moshi audio output, and Inner Monologue) processed by the Helium Temporal Transformer and Depth Transformer to output aligned text plus semantic and acoustic tokens" minWidth={560}>
+<div slot="image">
+
+![Original Moshi RQ-Transformer and Inner Monologue architecture](/figures/full-duplex-models/moshi-arch.png)
+
+</div>
+
+**Figure 2.** Moshi models user audio, agent audio, and time-aligned Inner Monologue text simultaneously at 12.5 Hz using a Temporal Transformer + Depth Transformer (`RQ-Transformer`). Original paper figure (`arXiv:2410.00037`).[^moshi]
+</SourceFigure>
+</FocusCanvas>
+
+Early Moshi checkpoints were locked to a single baked-in voice and persona. In February 2026, **NVIDIA PersonaPlex** (`nvidia/personaplex-7b-v1`, `arXiv:2602.06053`) solved controllability without breaking full-duplex latency ([Figure 3](#figure-3)). PersonaPlex prepends a **Hybrid System Prompt** directly into the Mimi/Temporal Transformer prefix: an audio **Voice Prompt** (speaker sample on the agent audio channel) followed by a **Text Prompt** (`<system> You are ... </system>` on the agent text channel, with silence/sine-wave placeholders on unused channels). Because this prefix acts as a persistent **attention sink**, the 7B model holds both its cloned voice and instructed role across long overlapping conversations at ~70 ms latency.[^personaplex]
+
+<FocusCanvas size="wide" label="Original NVIDIA PersonaPlex hybrid system prompt architecture">
+<SourceFigure id="figure-3" src="/figures/full-duplex-models/personaplex-arch.png" alt="Original PersonaPlex architecture showing three input channels (User Audio, Agent Text, Agent Audio) feeding Mimi, the Temporal Transformer, and the Depth Transformer; the Hybrid System Prompt places a Voice Prompt speaker sample followed by a Pause, a Text Prompt (<system> You are ... </system>), and another Pause ahead of live full-duplex Generation" minWidth={560}>
+<div slot="image">
+
+![Original NVIDIA PersonaPlex hybrid voice and role prompt architecture](/figures/full-duplex-models/personaplex-arch.png)
+
+</div>
+
+**Figure 3.** PersonaPlex adds zero-shot voice and role control to a Moshi-class full-duplex backbone by placing audio voice embeddings and text role instructions in a Hybrid System Prompt prefix ahead of live generation. Original paper figure (`arXiv:2602.06053`).[^personaplex]
+</SourceFigure>
+</FocusCanvas>
+
+### 2. Thinker-Talker & Omni-Flow multimodal models (`Qwen3-Omni`, `Qwen3.8-Omni`, `MiniCPM-o 4.5`)
+
+Modeling raw audio codebooks, high-resolution video frames, and deep reasoning inside one monolithic decoder often causes **cognitive degradation**: speech cadence competes with multi-step reasoning capacity. Alibaba's **Qwen-Omni** family (`arXiv:2509.17765` and `arXiv:2609.25611`) addresses this by splitting the network into a **Thinker** and a **Talker** ([Figure 4](#figure-4)):[^qwen3omni][^qwen38omni]
+
+- **MoE Thinker:** Processes interleaved text, vision encoder embeddings, and streaming audio encoder (`AuT`) features aligned along a shared time axis, generating high-level semantic representations and text tokens.
+- **MoE Talker + MTP Codec Decoder:** Reads middle-layer hidden states from the Thinker and predicts multi-codebook streaming speech tokens in parallel via a **Multi-Token Prediction (MTP)** module feeding a low-latency streaming codec decoder.[^qwen3omni]
+
+<FocusCanvas size="wide" label="Original Qwen3-Omni Thinker-Talker MoE architecture">
+<SourceFigure id="figure-4" src="/figures/full-duplex-models/qwen3-omni-arch.png" alt="Original Qwen3-Omni diagram showing time-aligned video frames and audio entering the Vision Encoder and AuT audio encoder into the Qwen3-Omni MoE Thinker, whose middle-layer hidden states feed the Qwen3-Omni MoE Talker, an MTP module predicting 16 residual codebooks, and a Streaming Codec Decoder" minWidth={560}>
+<div slot="image">
+
+![Original Qwen3-Omni Thinker-Talker MoE architecture](/figures/full-duplex-models/qwen3-omni-arch.png)
+
+</div>
+
+**Figure 4.** Qwen3-Omni decouples multimodal reasoning (`MoE Thinker`) from streaming speech synthesis (`MoE Talker` + MTP multi-codebook decoder) over time-synchronized video and audio inputs. Original paper figure (`arXiv:2509.17765`).[^qwen3omni]
+</SourceFigure>
+</FocusCanvas>
+
+In September 2026, **Qwen3.8-Omni-Flash** (`arXiv:2609.25611`) extended this Thinker-Talker core into a proactive real-time agent architecture ([Figure 5](#figure-5)). Lightweight frontend detectors (`Qwen-VASD` / `Qwen-VAED`) filter continuous audiovisual streams, a `Context Manager` compresses history, dedicated working and audio-video memories track state, and the live main agent delegates slow work asynchronously to `Sub Agents` (background models) and external tools without stalling the live conversation.[^qwen38omni]
+
+In parallel, OpenBMB's **MiniCPM-o 4.5** (`arXiv:2604.27393`, ~9B edge-class) introduced **Omni-Flow** to synchronize live audio, video, and tool invocation along one temporal axis on consumer hardware, while **Listen-Write-Speak (LWS)** (May 2026) explored a tri-channel autoregressive setup where a single LLM listens, writes an explicit text scratchpad, and speaks concurrently.[^minicpmo][^survey-26]
+
+<FocusCanvas size="wide" label="Original Qwen3.8-Omni-Flash real-time agent architecture">
+<SourceFigure id="figure-5" src="/figures/full-duplex-models/qwen38-omni-realtime.png" alt="Original Qwen3.8-Omni-Flash real-time architecture showing Frontend Qwen-VASD and Qwen-VAED feeding the Main Agent (Vision Encoder, Spatial AuT, Thinker, Talker, Audio Decoder) connected to a Context Manager (History, Prompt, Compress), Internal/External Memory, and non-blocking delegation to Sub Agents (Background Model), Monitor (Interaction Model), and Tools" minWidth={560}>
+<div slot="image">
+
+![Original Qwen3.8-Omni-Flash real-time agent loop](/figures/full-duplex-models/qwen38-omni-realtime.png)
+
+</div>
+
+**Figure 5.** Qwen3.8-Omni-Flash wraps Thinker-Talker streaming inside a live agent loop with frontend stream detection, history compression, audio-video memory, and non-blocking background model delegation. Original paper figure (`arXiv:2609.25611`).[^qwen38omni]
+</SourceFigure>
+</FocusCanvas>
+
+### 3. Full-duplex computer-use agents (`OpenAI Skydive` and `MiniSkydive`)
+
+Turning full-duplex streaming into a desktop agent requires **three-way co-design** across the model, the OS execution harness, and the serving stack ([Figure 6](#figure-6)).[^skydive]
+
+In **OpenAI Skydive / GPT-Live-1.2**, the client streams live screen video, microphone audio, and OS accessibility-tree diffs over **WebRTC** rather than discrete HTTP calls. The frontend model runs **stateful inference** with a sliding KV cache and patch-level visual pruning so continuous video stays within sub-200 ms latency budgets, emitting **inline action tokens** directly alongside audio. Because fast desktop actions can race against UI redraws, the native OS harness enforces a **`DisplayFrameFence`** (blocking stale click coordinates after a window switch) and **hardware-accelerated local mouse preemption** so grabbing the physical mouse or speaking immediately halts the agent. Heavy coding or multi-step reasoning is offloaded asynchronously to a backend frontier model so the live voice/video channel never freezes.[^skydive]
+
+<FocusCanvas size="wide" label="Full-duplex computer-use systems stack behind Skydive and live desktop agents">
+<SourceFigure id="figure-6" src="/figures/full-duplex-models/skydive-systems-stack.png" alt="Systems architecture diagram showing Stage 1 Client and WebRTC Transport (live screen video, mic audio, accessibility tree diffs), Stage 2 Stateful Full-Duplex Core (sliding KV cache, patch-level visual pruning, interleaved audio/video/inner-monologue/action token clock) with dashed async bidirectional offload to an Asynchronous Backend Frontier Model (System Two), Stage 3 Native OS Harness (DisplayFrameFence, direct OS mouse/keyboard events, local mouse preemption), and a bottom Inline Safety and Friction bar" minWidth={560}>
+<div slot="image">
+
+![Full-duplex computer-use systems stack co-design](/figures/full-duplex-models/skydive-systems-stack.png)
+
+</div>
+
+**Figure 6.** Full-duplex computer use is a systems problem as much as a model problem: WebRTC media transport, sliding KV pruning, OS frame fences, async backend delegation, and inline safety probes must work in lockstep. Original systems synthesis from Skydive, GPT-Live-1.2, and MiniSkydive.[^skydive][^miniskydive][^figure]
+</SourceFigure>
+</FocusCanvas>
+
+Days after Skydive launched, Nanjing University's **MiniSkydive** (`arXiv:2612.35593`) demonstrated an open-source, **training-free** blueprint for full-duplex desktop agents ([Figure 7](#figure-7)). Rather than training a proprietary codec-action model from scratch, MiniSkydive runs a single VLM <MathExpression tex="f_\theta" /> in two coordinated modes over a shared context <MathExpression tex="H_t" />: a **System 1 (Fast mode)** with reasoning disabled that streams GUI commands (`click`, `type`, `scroll`) line by line *as the user is still speaking*, and a **System 2 (Slow mode)** that verifies post-action screens and updates plans after an action burst. Incoming barge-in speech immediately pauses the action queue and cancels pending commands, while **Rolling Context and Memory Management** compacts older visual frames into concise text logs backed by timestamped `Computer Memory` recall.[^miniskydive]
+
+<FocusCanvas size="wide" label="Original MiniSkydive open-source full-duplex computer-use agent architecture">
+<SourceFigure id="figure-7" src="/figures/full-duplex-models/miniskydive-arch.png" alt="Original MiniSkydive Figure 2 showing three modules: 1. Decoupled Perception and Execution where Safari opens as the user speaks and a mid-action interruption ('Wait, show me the experiments') pauses the queue and cancels pending commands; 2. System 1-2 Coordination with Shared Context H_t using one VLM for fast GUI command streaming and slow post-action verification; 3. Rolling Context and Memory Management compacting older turns into text logs alongside timestamped Computer Memory" minWidth={560}>
+<div slot="image">
+
+![Original MiniSkydive open-source full-duplex desktop agent architecture](/figures/full-duplex-models/miniskydive-arch.png)
+
+</div>
+
+**Figure 7.** MiniSkydive achieves open-source full-duplex computer use by decoupling live perception from queued execution, alternating fast System-1 GUI streaming with slow System-2 verification, and compacting old frames into recallable Computer Memory. Original paper figure (`arXiv:2612.35593`).[^miniskydive]
+</SourceFigure>
+</FocusCanvas>
+
+## Training methods and the infinite-stream KV budget
+
+Standard instruction tuning teaches a model to emit an answer until `<eos>` and then stop. Full-duplex training has to teach a completely different skill set: **when to stay silent, when to backchannel, when to yield mid-word, and how to act without losing track of a continuous stream**.
+
+### Four core training ingredients
+
+1. **Time-aligned multi-stream next-token prediction:** Models like Moshi and PersonaPlex train on parallel time-indexed streams where every 80 ms frame carries user tokens, agent text tokens (Inner Monologue, shifted 1–2 steps ahead of speech), and agent acoustic tokens. Crucially, the loss must be balanced across silence (`<PAD>` / `<noop>`) and active tokens so the model neither babbles nonstop nor freezes silently.[^moshi][^personaplex]
+2. **Real conversational overlap + synthetic role curricula:** Real human conversations contain frequent overlaps, laughter, hesitation, and backchannels (`"mm-hmm"`, `"got it"`). PersonaPlex combines large-scale synthetic role dialogues (generated with LLMs and TTS) with real multi-party speech corpora such as **Fisher English** so natural turn-taking and interruption behavior survive role conditioning.[^personaplex]
+3. **Behavioral arbitration and decision state machines:** Modular Thinker-Talker pipelines (`arXiv:2606.19453`, MinMo, JoyAI-Talker) train lightweight gating heads or state machines on hidden states to classify every incoming window into explicit duplex actions: *keep listening*, *backchannel*, *start speaking*, or *yield immediately on barge-in*.[^survey-26]
+4. **Synchronized screen-voice-action trajectories:** Full-duplex CUA training pairs continuous screen video streams with timestamped mouse/keyboard events and live spoken interruptions, teaching the model to emit mid-task cancellations and redirect coordinates cleanly rather than completing an obsolete multi-step plan.[^skydive][^duplexcua]
+
+### Why infinite streams force KV-cache engineering
+
+Unlike a 2,000-token chat prompt, a live audio-visual stream produces tokens relentlessly even when nothing important is happening. Consider a modest multimodal stream running 12.5 Hz audio with 8 codebooks across user + agent streams (<MathExpression tex="r_{\mathrm{audio}} \approx 100\text{–}200" /> tokens/s before depth compression) plus 2 FPS screen video at 256 visual tokens per frame (<MathExpression tex="r_{\mathrm{video}} = 512" /> tokens/s). [Equation (2)](#equation-2) shows the raw token accumulation over duration <MathExpression tex="T_{\mathrm{sec}}" />:
+
+<MathExpression display number="2" tex="N_{\mathrm{stream}}(T_{\mathrm{sec}}) = \left(r_{\mathrm{audio}} + f_{\mathrm{video}} \cdot N_{\mathrm{vis}}\right) \cdot T_{\mathrm{sec}}" />
+
+At roughly 600–700 uncompressed tokens per second, [Equation (2)](#equation-2) accumulates **~36,000–42,000 tokens per minute** and **over 2 million tokens per hour**. Even with aggressive GQA or MLA compression (see [Attention and Memory](/architectures/evolution/attention-and-memory/)), an uncompressed full-duplex session quickly exhausts both GPU memory and latency budgets. That is why every production full-duplex stack combines:
+
+- **Attention sinks** to keep the initial system/voice prompt pinned permanently (`PersonaPlex`);[^personaplex]
+- **Patch-level visual diff pruning** to ingest only changed screen regions instead of repeating static desktop pixels (`Skydive`, `MiniSkydive`);[^skydive][^miniskydive]
+- **Sliding KV windows + rolling compaction** that summarize older video frames into short text logs while preserving timestamped retrieval (`Qwen3.8-Omni`, `MiniSkydive`).[^qwen38omni][^miniskydive]
+
+## Available full-duplex models and open-source runtimes (December 2026)
+
+Search the late-2026 landscape below by access (`Closed`, `Open`), modality (`Audio`, `Video`, `Action`), or architectural family (`Moshi`, `Thinker-Talker`, `Skydive`).
+
+<FocusCanvas size="wide" label="Searchable catalog of closed and open-source full-duplex models and runtimes as of December 2026">
+<ComparisonTable id="full-duplex-models-catalog" title="Full-duplex models and real-time frameworks (Dec 2026)" label="Comparison of commercial and open-source full-duplex speech, omni-modal, and computer-use models" itemLabel="systems" search>
+
+| Model / System | Organization | Access / License | Architecture family | Modalities | Standout capability |
+| --- | --- | --- | --- | --- | --- |
+| **Skydive + GPT-Live-1.2** | OpenAI | Closed (ChatGPT desktop + Realtime API) | Stateful full-duplex WebRTC + inline action tokens + async backend delegation | Audio, Live Video, OS Actions | 17×–26× faster than screenshot-loop CUA; mid-action voice steering, `DisplayFrameFence`, hardware mouse preemption[^skydive] |
+| **Gemini Live / Live Duplex** | Google DeepMind | Closed (Gemini app + Live API) | Native multimodal streaming duplex | Audio, Live Video, Text | Cross-modal real-time vision + speech across dozens of languages on mobile and API[^gemini-live] |
+| **Moshi** | Kyutai | Open weights & code (CC-BY / Apache) | 7B Helium Temporal + Depth Transformer + Mimi 12.5 Hz codec | Audio + Inner Monologue Text | Foundational open-source full-duplex S2S model; parallel user/system audio streams[^moshi] |
+| **PersonaPlex (7B)** | NVIDIA | Open weights (`nvidia/personaplex-7b-v1`) | Moshi-derived RQ-Transformer + Hybrid System Prompt attention sink | Audio + Text Role Prompt | Zero-shot voice cloning + text persona control at ~70 ms duplex latency[^personaplex] |
+| **Qwen3-Omni / Qwen3.8-Omni** | Alibaba (Qwen) | Open weights (`arXiv:2509.17765`, `2609.25611`) | MoE Thinker-Talker + MTP streaming codec + `VASD/VAED` frontend | Text, Image, Audio, Video | High-accuracy native omni-modal reasoning with real-time speech and background agent delegation[^qwen3omni][^qwen38omni] |
+| **MiniCPM-o 4.5** | OpenBMB | Open weights (`arXiv:2604.27393`) | ~9B edge omni-modal with *Omni-Flow* temporal sync | Text, Image, Audio, Video, Tools | On-device / single-GPU full-duplex audiovisual interaction and live tool calling[^minicpmo] |
+| **MiniSkydive** | Nanjing Univ. (MiG Team) | Open source (`arXiv:2612.35593`) | Training-free dual-mode VLM (System 1 fast queue + System 2 verifier + Computer Memory) | Live Screen, Voice, OS Actions | Open-source Skydive counterpart with mid-action interruption and rolling frame compaction[^miniskydive] |
+| **SGLive (SGLang Omni)** | SGLang Community | Open-source serving runtime | Continuous stateful streaming scheduler for omni/duplex models | Audio, Video, Action | Low-latency local/cluster serving engine built for full-duplex open models[^sglive] |
+
+</ComparisonTable>
+</FocusCanvas>
+
+## Benchmarks, honest limits, and open challenges
+
+### How full-duplex models are evaluated
+
+Traditional accuracy benchmarks miss timing, interruptions, and UI race conditions completely. Late-2026 evaluations therefore test **behavioral arbitration under live perturbations**:
+
+- **Full-Duplex-Bench & FLEXI (`arXiv:2509`):** Measure turn-taking latency, backchannel naturalness, interruption recovery, and semantic coherence under overlapping speech.[^personaplex][^survey-26]
+- **DuplexCUA-Bench (`arXiv:2612.32416`):** Bilingual benchmark for full-duplex voice computer-use agents across web apps and native macOS, testing disfluent openings, mid-task goal changes, background side-talk, and explicit user `"stop"` commands with programmatic OS state verification.[^duplexcua]
+
+### Four hard tensions still unsolved
+
+1. **The 80 ms reasoning wall:** Emitting synchronized tokens every ~80 ms leaves almost no time for deep multi-step deliberation. Decoupling a fast frontend (Talker / System 1) from a slow backend (Thinker / System 2) preserves fluency, but coordinating asynchronous background results cleanly back into a live conversation that may already have moved on remains brittle.[^skydive][^qwen38omni][^miniskydive]
+2. **Lossy infinite-stream compression:** Sliding KV caches, patch pruning, and text-log compaction prevent memory blowup ([Equation (2)](#equation-2)), yet subtle visual details or earlier spoken constraints can vanish when frames are compacted unless paired with reliable external recall memory.[^miniskydive]
+3. **High-frequency action safety:** Moving 17×–26× faster on a live desktop changes the threat model completely. Human reaction time to notice an erroneous click and say `"stop"` is ~250–500 ms, during which a fast agent can execute several UI actions. Screen prompt injections, stale click coordinates during window transitions, or misheard background speech can trigger irreversible actions unless the OS harness enforces hard confirmation gates, `DisplayFrameFence` checks, and instant physical mouse/keyboard preemption.[^skydive][^duplexcua]
+4. **Always-on privacy and bandwidth:** Streaming live desktop video and an open microphone continuously to cloud servers creates major enterprise data-residency and privacy hurdles. That friction is directly accelerating local open-weight stacks (`PersonaPlex`, `MiniCPM-o 4.5`, `MiniSkydive`, `SGLive`) and hybrid edge-cloud splits (see [Local & Cloud AI](/edge-ai/local-cloud-collaboration/)).
+
+## Practical takeaway
+
+Full-duplex models represent a shift from **stateless turn-based tools** to **continuous real-time collaborators**. Notice how closely this connects to [Decision Models](/decision-models/): whether inside `JeVLM`'s Pilot/Jet loop, `Qwen3.8-Omni`'s frontend detectors, or `Skydive`'s inline safety probes, fast System-One control planes are becoming the nervous system that lets slow System-Two intelligence act safely in real time.
+
+[^skydive]: OpenAI. Skydive desktop computer-use release (December 14, 2026 macOS; December 18, 2026 Windows) and GPT-Live-1.2 full-duplex video/audio/action documentation. Reports continuous WebRTC streaming, sliding KV caches, patch-level visual pruning, inline action tokens, `DisplayFrameFence`, hardware local mouse preemption, async backend delegation, and 17×–26× action speedups over screenshot loops.
+[^duplexcua]: [DuplexCUA-Bench: Benchmarking Full-Duplex Voice Agents for Computer Use](https://arxiv.org/abs/2612.32416), December 2026. Bilingual web and macOS benchmark measuring disfluent openings, mid-task goal shifts, background side-talk, and explicit stop commands.
+[^moshi]: Défossez et al. (Kyutai). [Moshi: a speech-text foundation model for real-time dialogue](https://arxiv.org/abs/2410.00037), October 2024. Introduces the 7B Helium Temporal Transformer, Depth Transformer, Mimi 12.5 Hz neural audio codec, and time-aligned Inner Monologue. Figure 2 reproduced from arXiv HTML for scholarly reference.
+[^personaplex]: NVIDIA. [PersonaPlex: Voice and Role Control for Full Duplex Conversational Speech Models](https://arxiv.org/abs/2602.06053) and [`nvidia/personaplex-7b-v1`](https://huggingface.co/nvidia/personaplex-7b-v1), February 2026. Hybrid text-role and audio-voice system prompt attention sink trained on synthetic dialogues plus Fisher English (~70 ms duplex latency). Figure 3 reproduced from arXiv HTML for scholarly reference.
+[^qwen3omni]: Qwen Team. [Qwen3-Omni Technical Report](https://arxiv.org/abs/2509.17765), September 2025. Thinker-Talker MoE architecture with AuT audio encoder and MTP streaming multi-codebook decoder. Figure 4 reproduced from arXiv HTML for scholarly reference.
+[^qwen38omni]: Qwen Team. [Qwen3.8-Omni: Towards Native Omni-Modal Agents](https://arxiv.org/abs/2609.25611), September 2026. Real-time omni-modal agent architecture with `Qwen-VASD`/`Qwen-VAED` frontend, context compression, audio-video memory, and asynchronous background sub-agent delegation. Figure 5 reproduced from arXiv HTML for scholarly reference.
+[^minicpmo]: OpenBMB. [MiniCPM-o 4.5: Towards Real-Time Full-Duplex Omni-Modal Interaction](https://arxiv.org/abs/2604.27393), April 2026. Edge-scale (~9B) full-duplex audiovisual model using Omni-Flow temporal synchronization.
+[^miniskydive]: Nanjing University (MiG Team). [MiniSkydive: Exploring Open-Source Full-Duplex Agents for Real-Time Computer Use and Interaction](https://arxiv.org/abs/2612.35593), December 2026. Training-free open-source full-duplex desktop agent coordinating fast System-1 GUI command streaming with slow System-2 verification and rolling Computer Memory. Figure 7 reproduced from arXiv HTML for scholarly reference.
+[^survey-25]: [From Turn-Taking to Synchronous Dialogue: A Survey of Full-Duplex Spoken Language Models](https://arxiv.org/abs/2509.14515), September 2025.
+[^survey-26]: [A Survey of Full-Duplex Spoken Dialogue Systems: Architectural Hierarchy, Interaction Ontology, and Decision State Machine](https://arxiv.org/abs/2606.19453), June 2026 (covering modular Thinker-Talker gating, Listen-Write-Speak, and FLEXI evaluation).
+[^gemini-live]: Google DeepMind. Gemini Live and Gemini Live Duplex real-time multimodal voice and video ecosystem, 2025–2026.
+[^sglive]: SGLang Omni community (`SGLive`) and open-source local full-duplex serving runtimes emerging in December 2026.
+[^figure]: Original AI-generated timeline and systems synthesis diagrams created for Latent Light from cited primary papers and public technical documentation (December 25, 2026).
