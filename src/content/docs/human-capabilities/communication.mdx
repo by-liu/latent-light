@@ -1,0 +1,686 @@
+---
+title: "Communication: Building shared understanding in the AI era"
+description: How live voice, listening, writing, medium choice and AI judgment build shared understanding when fluent words are cheap.
+lastUpdated: 2026-12-28
+---
+
+import FocusCanvas from '../../../components/FocusCanvas.astro';
+import ComparisonTable from '../../../components/ComparisonTable.astro';
+import ModelFlow from '../../../components/architectures/ModelFlow.astro';
+import SourceFigure from '../../../components/architectures/SourceFigure.astro';
+import LandscapeOverview from '../../../components/landscapes/LandscapeOverview.astro';
+import TasteVisual from '../../../components/human-capabilities/TasteVisual.astro';
+import VideoGallery from '../../../components/media/VideoGallery.astro';
+
+<LandscapeOverview
+  id="figure-1"
+  src="/figures/human-capabilities/communication/overview-v1.jpg"
+  alt="Communication: Building shared understanding in the AI era. Two people collaborate across a table as scattered drafts and speech bubbles pass through a prism into a single clear diagram. Four cards summarize the guide. What it is: shared understanding, not sending more text; grounding meaning together. Why AI changes the stakes: fluent drafts are now cheap; clarity, attention, and trust are scarce. How to build it: lead with the point, match the medium, listen and check what landed. Keep perspective: hierarchy, incentives, and context shape what gets said. A bottom loop reads: Frame, Share, Check, Align."
+>
+<div slot="image">
+
+![Communication: Building shared understanding in the AI era. Two people collaborate across a table as scattered drafts and speech bubbles pass through a prism into a single clear diagram. Four cards summarize the guide. What it is: shared understanding, not sending more text; grounding meaning together. Why AI changes the stakes: fluent drafts are now cheap; clarity, attention, and trust are scarce. How to build it: lead with the point, match the medium, listen and check what landed. Keep perspective: hierarchy, incentives, and context shape what gets said. A bottom loop reads: Frame, Share, Check, Align.](/figures/human-capabilities/communication/overview-v1.jpg)
+
+</div>
+
+**Figure 1.** Communication in the AI era. AI generated editorial overview of
+Latent Light's working definition, the AI attention and trust shift, proposed
+practice loop, and organizational limits.[^clark1991][^hohenstein2023][^detert2011]
+
+</LandscapeOverview>
+
+<details>
+<summary>Read the overview</summary>
+
+**What it is:** Shared understanding, not sending more text. Communication is
+the joint work of grounding meaning together across voice and writing.
+
+**Why AI changes the stakes:** Fluent drafts are now cheap. Clarity, reader
+attention, live human presence, and interpersonal trust are scarce.
+
+**How to build it:** Lead with the point, match voice or writing to the job,
+listen before replying, and check what actually landed.
+
+**Keep perspective:** Hierarchy, incentives, and context shape what gets said.
+Better phrasing cannot fix every structural problem on its own.
+
+The working loop is **Frame, Share, Check, Align**.
+
+</details>
+
+Picture two ordinary breakdowns from the same week. In a live design review,
+someone asks whether a new model is ready to ship; you spend two minutes
+walking through benchmark history while the room quietly loses track of your
+actual recommendation. The next day, you ask an AI assistant to polish a
+two-page written proposal, post it in chat, and collect three thumbs-up
+reactions while two teammates walk away with contradictory plans.
+
+Talking longer and sending smoother text fail for the same reason: **speaking
+or writing is only half of communication.** For this guide, **communication is
+the collaborative work of building shared understanding and aligning action**,
+both in real-time voice and in durable writing. This working definition brings
+together psycholinguistic research on conversational grounding, empirical work
+on voice and listening, and organizational studies of media choice; it is a
+practical lens, not a single personality trait.[^clark1991][^kluger2022]
+
+This guide follows the natural arc of how communication happens in practice:
+first how shared understanding actually forms, then **speaking and real-time
+voice**, then **listening and live disagreement**, then **writing and choosing
+the right medium**, then **how AI reshapes both voice and writing**, and
+finally the structural limits that better wording alone cannot solve.
+
+## Video overview
+
+A visual walkthrough of this guide, generated with Google NotebookLM from
+Latent Light’s research material and diagrams. Play the overview or read the
+full transcript below.
+
+<VideoGallery id="communication-video" layout="landscape" label="Video overview of Communication in the AI era" videosJson='[{"id":"ai-communication-paradox","youtubeId":"WUcFxrM2a_I","title":"The AI Communication Paradox","duration":"8:52","description":"A visual walkthrough of grounding, live voice turn-taking, conversational receptiveness, medium choice, the AI workslop paradox, and organizational limits.","poster":"/media/communication/the-ai-communication-paradox-poster.webp","transcriptId":"transcript-ai-communication-paradox"}]'>
+
+Created with Google NotebookLM from Latent Light’s research guide. AI generated
+narration and visuals. For the exact study scopes, methodological debates, and
+primary sources behind the claims summarized in the video, read the cited
+sections below.
+
+<details>
+<summary>Transcript: The AI Communication Paradox (8:52)</summary>
+<a id="transcript-ai-communication-paradox"></a>
+
+Automatically transcribed from the supplied recording with Whisper (`base.en`).
+Proper names, technical terms, and paragraph breaks were normalized; the
+narration retains its own wording. Some minor transcription errors may remain.
+
+**00:00** Picture a live design review. Someone asks if the new model is ready to ship, and you launch into a two-minute chronological backstory. By the time you actually state your recommendation, the room has quietly lost track of what you’re saying. Now picture the next day. You ask an AI assistant to polish a two-page proposal, post it in chat, and get three instant thumbs-up reactions. But an hour later, two teammates walk away executing completely contradictory plans. Talking too long and sending overly smooth text fail for the exact same reason. Both assume communication is simply data transmission, packing your thoughts into words and shipping them off. For knowledge workers, that assumption is a trap. Communication is the collaborative, high-effort work of building shared understanding and aligning real-world action. To see how this actually works, we need to deconstruct the cognitive physics of live voice, the rules of choosing the right medium, and the specific traps hidden inside AI-generated text. In an era where generating fluent words costs exactly zero, the human premium is no longer articulation. It is the ability to bridge the gap between your intention and a team’s execution.
+
+**01:17** This diagram represents the mental model most professionals hold, the transmission model. You pack a thought into a word parcel, transmit it, and assume the listener unpacks the exact same thought. Psycholinguists show this is entirely backwards. This Latent Light chart maps an alternative. Look at the timeline. Real communication behaves like playing a duet, constantly coordinating content and verifying each step, called collaborative grounding. Now notice the two minds aligning. This exposes the egocentric blind spot. We overestimate how well others understand us. When you speak or write, you hear your intended tone, context, and sarcasm perfectly inside your own head. Knowing your own intention makes it nearly impossible to realize how flat or ambiguous your words seem to a receiver. This overconfidence gets significantly worse in asynchronous text, where live cues like a puzzled pause or a nod vanish entirely. Clarity is never determined by how obvious a point feels to you when you hit send. It is strictly measured by the recipient’s ability to act accurately on the information.
+
+**02:28** This graphic illustrates real-time voice physics. Look where Speaker A’s block ends. Speech fades instantly. Focus on the tiny orange turn-taking gap, just 200 milliseconds. The paradox? Planning a reply takes 600 milliseconds. As the dashed box shows, listeners predict and plan their reply while you speak. If you bury your main point at the end of a long meandering windup, you overwhelm the listener’s working memory. They spend their scarce cognitive bandwidth guessing what you are trying to say instead of evaluating your actual argument. Here is a failing live answer. The speaker narrates the chronological backstory, pushing the actual recommendation to the end of a 60-word sentence. Now, compare that to this structured reply. It leads with a direct recommendation, adds a two-part signpost for the reasons, states the specific tradeoff, and concludes with a targeted question that hands the floor to the right person. Operating under this tight cognitive clock is difficult. Yet behavioral experiments show live voice holds major advantages. Paralinguistic cues like pace and inflection signal active intellect in ways flat text drops, and voice interactions build stronger social bonds without the awkwardness we usually anticipate. Live meetings are a terrible medium for transmitting raw data. They are high-stakes, real-time arenas designed specifically to test alignment, navigate nuance, and prove your competence under pressure.
+
+**04:03** Voice communication relies heavily on the receiving end. The quality of a real-time exchange depends on what researchers call episodic listening. Attentive, non-judgmental listening is a dyadic feedback loop. By reducing defensiveness, the listener actually helps the speaker untangle their own half-formed thoughts and spot blind spots on the fly. This loop breaks down rapidly during disagreements. A clash of perspectives easily hardens into a status battle instead of a factual debate. To prevent this, you have to use conversational receptiveness. These are specific semantic markers like hedging, acknowledging a counterpart’s view in plain language, and reframing positively that immediately de-escalate tension. Look at this defensive reply. Phrasing like “completely misses the point” frames a colleague’s caution as incompetence and shuts the door to collaboration. This receptive reply handles the same disagreement differently. It explicitly names the shared goal, acknowledges the specific constraint, and proposes a bounded two-hour check before making a final call. Using conversational receptiveness does not require surrendering your core position. It is a tactical linguistic move designed to keep the other person engaged with the actual problem rather than forcing them to defend their ego. Mastering the mechanics of receptive pushback is what separates a toxic office argument from a successful convergence of ideas.
+
+**05:31** Balancing text and voice requires a deliberate framework. Media Synchronicity Theory explains how to pair these tools cleanly based on the cognitive load of your message. The theory splits communication into two phases. First is conveyance, sharing dense, complex data via low-synchronicity written media so readers absorb details individually. Second is convergence, the high-synchronicity work of negotiating shared meaning and resolving ambiguity. Convergence works best in real-time voice or in-person dialogue. For complex organizational decisions, you should never rely on just one medium. The strongest approach is a deliberate, empirically backed sequence. First, convey the background facts in a short written pre-read. Second, converge on the tradeoffs in a focused live voice call. Finally, write down the agreed execution plan in three lines of text. If you mismatch the medium and the message, like wasting a live 200-millisecond-clock meeting by reading a dense conveyance document aloud, you guarantee split attention and a total failure to reach shared understanding.
+
+**06:39** This maps the AI paradox. Focus left. AI makes drafting frictionless. But tracing the upper red path, this creates bloated workslop, shifting the cognitive tax to readers and destroying trust. This paradox mirrors a key tension in AI adoption. Most of AI’s productivity gains are just being spent on producing low-quality text, like ChatGPT and Grammarly. The solution is the bottom green path. Use AI to compress ideas, never to expand filler. You can even leverage responsive voice models to rehearse high-stakes live conversations. Practicing a tough Q&A lets you test where you ramble and tighten your opening headline before you ever step into the room. AI is incredibly effective at assisting the grounding process, but the human communicator must ultimately own the final wording, the judgment, and the personal stakes. This is the ultimate paradox. Exactly because software makes synthetic fluency effortless, your unscripted human curation and real-time accountability have become the most powerful trust signals in the modern workplace.
+
+**07:46** We have to acknowledge a hard limit here. Better phrasing cannot fix everything. Even perfect collaborative grounding will fail to solve underlying structural toxicity or misaligned incentives. Notice how our grounding loop is trapped inside this rigid hierarchy chart. Employees carry implicit voice theories, unspoken, internalized rules about the career risks of speaking upward. They may assume a boss treats critique as an attack or fear public embarrassment. Telling a junior teammate to simply speak up ignores that perceived risk. Leaders have to actively invite early, imperfect concerns to override those deep-seated fears. When software can generate infinite words on demand, producing volume is a cheap commodity. The human edge requires precision. High agency communication is about taking responsibility for shared reality. It requires structuring live speech under pressure, actively checking comprehension, and proving that your true value is intention, not just transmission.
+
+</details>
+
+</VideoGallery>
+
+## 1. How understanding actually forms
+
+### Grounding, not broadcasting
+
+A common intuition treats communication like shipping a parcel: pack your
+thought into words, transmit it, and assume the other person unpacks the same
+thought. Psycholinguists Herbert Clark and Susan Brennan argue that real
+communication behaves more like playing a duet. Two people have to coordinate
+both **content** (what they are trying to build or decide) and **process**
+(turns, timing, and signals that each step landed).[^clark1991]
+
+That coordination relies on **common ground**, the mutual knowledge, beliefs,
+and assumptions participants share and continuously update. Confirming that a
+contribution has been understood well enough for the current purpose is called
+**grounding**. In live conversation, a puzzled pause, a nod, or a quick
+paraphrase repairs a mismatch in seconds. In asynchronous text, those live
+signals disappear, raising the effort required to detect and fix a gap.[^clark1991]
+
+[Figure 2](#figure-2) organizes that mechanism into a four-step loop. The
+research establishes collaborative grounding and egocentric blind spots; the
+loop itself is Latent Light's practical synthesis for both live speech and
+writing.
+
+<ModelFlow
+  id="figure-2"
+  title="The grounding loop: how shared understanding forms"
+  lanesJson='[{"steps":[{"label":"1. Frame","detail":"Name the audience, the decision or question, and what they already know."},{"label":"2. Share","detail":"Lead with the core point, key constraints, and explicit uncertainty."},{"label":"3. Check","detail":"Look for signals of real comprehension, not polite nods or silence."},{"label":"4. Align","detail":"Repair mismatches in plain terms and confirm who does what next."}]}]'
+  footer="Speaking or hitting send finishes only step 2. Understanding is verified in steps 3 and 4."
+>
+  **Figure 2.** Collaborative grounding as a four-step communication loop.
+  Latent Light synthesis informed by grounding theory and research on speaker
+  overconfidence.[^clark1991][^keysar2002][^kruger2005]
+</ModelFlow>
+
+### The egocentric blind spot in both speech and text
+
+Even attentive communicators overestimate how clear they are. Boaz Keysar and
+Anne Henly asked speakers to utter ambiguous spoken sentences while trying to
+convey a specific meaning to an addressee. Speakers consistently overestimated
+how often their listeners understood them, whereas informed overhearers did not
+show the same systematic bias. Knowing your own intention makes ambiguity hard
+to hear in your own words.[^keysar2002]
+
+The gap widens when vocal cues vanish. Across five experiments, Justin Kruger,
+Nicholas Epley, Jason Parker, and Zhi-Wen Ng found that people consistently
+overestimated how accurately email recipients could detect tone such as
+sarcasm, humor, or seriousness. Their later experiments traced that
+overconfidence to **egocentrism**: writers hear their intended inflection in
+their own head and struggle to imagine how flat the same words look on a
+screen.[^kruger2005]
+
+Those studies used controlled laboratory tasks and university samples, and
+modern messaging adds emoji and threading cues. Still, the core lesson holds
+across every medium: clarity is measured in the listener's or reader's head,
+not in how obvious a sentence feels to its author.[^keysar2002][^kruger2005]
+
+## 2. Speaking and real-time voice
+
+Most high-stakes alignment still happens in real time by voice: a 1:1 with a
+colleague, a design review, a tough question from a customer, or a five-minute
+call to untangle a stuck thread. Live speaking obeys different physics from
+writing. You have **no backspace key**, spoken words fade the instant they are
+uttered (*evanescence*), and turn-taking runs on a tight millisecond clock.[^clark1991][^levinson2015]
+
+### The 200-millisecond clock of live conversation
+
+In a cross-linguistic study of ordinary conversation across 10 diverse
+languages, Tanya Stivers and colleagues found a striking universal: speakers
+everywhere share an underlying system that minimizes overlapping talk and
+minimizes silence between turns. Average turn gaps varied across languages
+within about 250 ms of the cross-language mean, small tempo differences that
+nonetheless create vivid impressions of conversational style.[^stivers2009]
+
+Stephen Levinson and Francisco Torreira highlight the cognitive puzzle inside
+those numbers: natural turn gaps average around **200 ms**, yet planning and
+producing even a single spoken phrase takes **over 600 ms**. That means
+listeners do not wait for you to finish before thinking. They continuously
+predict where your turn is headed and start preparing their response *while*
+still comprehending you.[^levinson2015]
+
+That overlap explains why meandering live answers lose a room so quickly. When
+your point is buried at the end of a long windup, listeners spend their scarce
+working memory guessing what you are trying to say instead of evaluating your
+actual argument.
+
+### What voice carries that text strips away
+
+Despite that pressure, live voice holds advantages that text rarely matches:
+
+- **The sound of an active mind.** Across experiments with hypothetical
+  employers and professional recruiters, Juliana Schroeder and Nicholas Epley
+  found that evaluators rated job candidates as **more competent, thoughtful,
+  and intelligent** when hearing a spoken pitch than when reading the exact
+  same words in a written transcript. Adding video to audio did not change
+  those evaluations. Paralinguistic cues such as pace, emphasis, and natural
+  inflection signal live thinking in ways flat text drops.[^schroeder2015]
+- **Stronger connection without extra awkwardness.** In field and laboratory
+  experiments asking people to reconnect with an old friend or chat with a
+  stranger, Amit Kumar and Nicholas Epley found that voice interactions (phone,
+  voice chat, and video chat) created **stronger social bonds with no increase
+  in awkwardness** compared with text. People still defaulted to text because
+  they systematically overestimated how awkward a voice call would feel.[^kumar2021]
+
+Both findings have clear boundaries: Schroeder and Epley studied persuasive
+spoken pitches rather than dense technical specifications, and live calls carry
+real interruption and time-zone costs in distributed teams. Even so, if a topic
+involves nuance, warmth, trust, or rapid back-and-forth, avoiding voice often
+costs more than it saves. [Figure 3](#figure-3) summarizes both sides of live
+voice.
+
+<SourceFigure
+  id="figure-3"
+  minWidth={680}
+  src="/figures/human-capabilities/communication/live-voice-dynamics.jpg"
+  alt="Why Live Voice Works Differently From Writing. Top band shows Real-Time Turn-Taking Overlap with no backspace key: Speaker A delivers a thought in real time while Listener B overlaps to predict the turn end and plan a reply over more than 600 milliseconds, followed by a roughly 200 millisecond gap before Listener B replies. A note states that listeners process and plan in parallel, so pacing and signposting keep them with you. Bottom band compares two cards. What Live Voice Adds: vocal cues signal intellect, warmth, and active thinking; instant feedback and repair before misunderstandings harden; stronger social connection than text without added awkwardness. What Live Voice Demands: no backspace, organize your headline before elaborating; speech fades fast, signpost transitions and recap decisions; brief deliberate pauses beat frantic rushing."
+>
+  <div slot="image">
+
+![Why Live Voice Works Differently From Writing. Top band shows Real-Time Turn-Taking Overlap with no backspace key: Speaker A delivers a thought in real time while Listener B overlaps to predict the turn end and plan a reply over more than 600 milliseconds, followed by a roughly 200 millisecond gap before Listener B replies. A note states that listeners process and plan in parallel, so pacing and signposting keep them with you. Bottom band compares two cards. What Live Voice Adds: vocal cues signal intellect, warmth, and active thinking; instant feedback and repair before misunderstandings harden; stronger social connection than text without added awkwardness. What Live Voice Demands: no backspace, organize your headline before elaborating; speech fades fast, signpost transitions and recap decisions; brief deliberate pauses beat frantic rushing.](/figures/human-capabilities/communication/live-voice-dynamics.jpg)
+
+  </div>
+
+**Figure 3.** Real-time turn-taking mechanics and practical tradeoffs of live
+voice. Latent Light synthesis of turn-taking timing, paralinguistic intellect
+cues, social connection studies, and grounding constraints.[^levinson2015][^stivers2009][^schroeder2015][^kumar2021][^clark1991]
+
+</SourceFigure>
+
+### Thinking on your feet: pauses, signposting, and spoken structure
+
+When you are put on the spot in a meeting or voice call, rambling usually comes
+from trying to *figure out your answer* and *sound fluent* at the exact same
+second. Three practical habits reduce that load:
+
+1. **Take a brief pause instead of rushing.** Corpus research by Herbert Clark
+   and Jean Fox Tree shows that spontaneous fillers such as "uh" and "um" are
+   not random glitches; English speakers use them systematically to signal a
+   minor ("uh") or major ("um") upcoming delay while searching for words or
+   holding the conversational floor.[^clark2002] Knowing that takes the panic
+   out of occasional fillers. In high-stakes moments, a deliberate two-second
+   silent pause or an explicit marker ("Give me a second to separate the two
+   risks") gives both you and the listener room to reset without filling the
+   air with noise.
+2. **Give the headline before the backstory.** Because speech fades
+   immediately and listeners cannot skim ahead, start with your bottom-line
+   answer in one sentence, then give one or two supporting reasons, then name
+   the main uncertainty or ask.
+3. **Signpost transitions and hand the floor back.** Short verbal anchors
+   ("Two points here: first latency, second fallback", or "I'll stop there,
+   does that match what you're seeing?") lighten the listener's working memory
+   and turn a monologue back into collaborative grounding.
+
+[Figure 4](#figure-4) contrasts a rambling on-the-spot reply with a grounded,
+structured spoken answer in the same live review.
+
+<TasteVisual
+  id="figure-4"
+  kind="writing"
+  title="Thinking on your feet: rambling answer versus structured live reply"
+  cardsJson='[{"label":"Rambling live answer","headline":"Chronological backstory buries the recommendation","body":"So we started looking at the new reranker last Tuesday because search relevance on long queries looked low, and Maya helped pull a 200-case eval set, though some of the edge cases had weird formatting, and latency went up a bit on long prompts, maybe 45 milliseconds, which might be fine depending on caching, so yeah, there are pros and cons we should keep watching."},{"label":"Structured live reply","headline":"Headline, tradeoff, and check in 20 seconds","body":"Short answer: I recommend shipping on Thursday with the fallback switch kept on for one week. Two reasons: top-3 accuracy jumped from 71% to 84% on our 200-case eval, while the main risk is a 45 ms latency bump on long queries. Maya, does 45 ms still fit inside our budget?"}]'
+  footer="In live speech, the listener cannot re-read paragraph one. Put the answer first, then invite repair."
+>
+
+**Figure 4.** Original fictional spoken answers to a live review question
+("Should we ship the new reranker this week?"). Practical illustration of
+headline-first speaking and signposting; numbers are fictional teaching values.[^clark1991][^levinson2015]
+
+</TasteVisual>
+
+<details>
+<summary>Read the speaking diagnosis and tradeoff</summary>
+
+The first answer narrates how the speaker arrived at the thought rather than
+what the room needs to decide. By the end of the 60-word sentence, listeners
+still do not know whether the recommendation is yes, no, or wait.
+
+The second answer takes less time to say aloud yet gives the room four clear
+anchors: a direct recommendation, a two-part signpost ("Two reasons"), the
+concrete tradeoff, and a targeted question that immediately hands the floor to
+the right person. The tradeoff is committing out loud early: if you genuinely
+do not know the answer yet, saying "I do not have a recommendation yet; here
+are the two numbers I need by 4 pm" is clearer than stalling with backstory.
+
+</details>
+
+### Speaking to a room: presentations and dual channels
+
+When speaking moves from a two-way conversation to a presentation, listeners
+face an extra cognitive trap: trying to listen to your voice while reading a
+dense slide at the same time. Richard Mayer's cognitive theory of multimedia
+learning builds on three robust findings: people process **verbal and visual
+information through separate channels**, working memory in each channel is
+**severely limited**, and deep understanding requires actively integrating
+relevant words and graphics.[^mayer2024]
+
+Two presentation rules follow directly from that architecture:
+
+- **Cut decorative clutter (coherence):** Unrelated graphics, busy animations,
+  and tangential anecdotes consume scarce working memory needed to follow your
+  core argument.[^mayer2024]
+- **Do not put your spoken script on the slide (redundancy):** Reading
+  verbatim bullet paragraphs aloud forces the audience's visual channel to read
+  text while also trying to inspect diagrams, creating split attention. Pair a
+  clean diagram or short anchor phrase on screen with plain spoken explanation,
+  and put full reference detail in a written pre-read or follow-up memo.[^mayer2024][^dennis2008]
+
+Mayer's evidence comes primarily from instructional learning experiments; when
+a slide deck must also travel asynchronously as a standalone document, separate
+the two jobs deliberately rather than cramming a memo onto a presentation slide.
+
+## 3. Listening, questioning, and navigating disagreement
+
+Real-time voice is never a solo performance. Every time you pause and hand the
+floor over, the quality of the exchange shifts to how well you listen and
+respond when perspectives collide.
+
+### Listening clarifies the speaker's own mind
+
+Communication guides often treat speaking as the active skill and listening as
+waiting politely for your turn. In their 2022 *Annual Review* synthesis of
+workplace listening research, Avraham Kluger and Guy Itzchakov show that
+listening is a **dyadic phenomenon** associated with job performance, trust,
+leadership effectiveness, job knowledge, and well-being.[^kluger2022]
+
+Their **episodic listening theory** proposes why: attentive, non-judgmental
+listening can create a brief shared state in which speaker and listener think
+creatively together. Reducing defensiveness helps the speaker untangle half-formed
+thoughts, spot blind spots, and generate better plans while giving the listener
+accurate ground truth.[^kluger2022] Many organizational listening studies are
+correlational, and listening quality drops sharply under time pressure, fatigue,
+and distraction. Treating listening as deliberate cognitive work rather than
+passive politeness makes a noticeable difference in live conversations.
+
+### Follow-up questions help, with an important caveat
+
+One visible way listeners signal attention is asking questions. Across three
+studies of online chats and face-to-face speed-dating conversations, Karen
+Huang, Michael Yeomans, Alison Wood Brooks, Julia Minson, and Francesca Gino
+found that people who asked more questions, particularly **follow-up
+questions**, were perceived as higher in responsiveness (listening,
+understanding, validation, and care) and were better liked by their partners,
+even though participants did not anticipate that benefit.[^huang2017]
+
+That finding is much more useful when paired with its strongest methodological
+critique. Avraham Kluger and Thomas Malloy reanalyzed the speed-dating dataset
+using a Social Relations Model to separate actor, partner, dyad, and gender
+effects. They found that roughly a third of question-asking variance belonged
+to the individual and another third belonged to the **specific dyad**,
+challenged treating second-date offers as equivalent to liking, and cautioned
+that **question asking is distinct from active listening**.[^kluger2019]
+
+Put both studies together and the practical guidance is clear: firing a rapid
+list of canned questions feels like cross-examination. One grounded follow-up
+question tied directly to what the other person just said, followed by a real
+pause to hear their answer, does far more to build common ground.
+
+### Disagreeing without shutting the door
+
+Disagreement is where live conversations and written threads alike tend to
+harden into status battles. Julia Minson and Frances Chen review research on
+**receptiveness to opposing views** and show that receptiveness is not merely a
+private trait; it is an **interpersonal process** shaped dynamically by how
+each side signals willingness to engage.[^minson2022]
+
+In empirical studies of contentious policy debates and Wikipedia editor
+disputes, Michael Yeomans, Julia Minson, and colleagues identified observable
+language moves of **conversational receptiveness**: **hedging** overly absolute
+claims, **emphasizing shared goals or agreement**, **acknowledging** the
+counterpart's view in plain language, and **reframing positively** instead of
+stacking negations.[^yeomans2020] Those moves do not require surrendering your
+position. They keep the other person engaged with the actual problem rather
+than defending their ego. [Figure 5](#figure-5) illustrates the shift.
+
+<TasteVisual
+  id="figure-5"
+  kind="writing"
+  title="From defensive pushback to conversational receptiveness"
+  cardsJson='[{"label":"Defensive reply","headline":"Dismisses the concern as an error","body":"That completely misses the point. We cannot delay the release just to run another evaluation pass, and the current metrics are already more than good enough to ship."},{"label":"Receptive reply","headline":"Acknowledges the risk and aligns on the decision","body":"I share the goal of not shipping a broken edge case, and I see why the missing slice worries you. Right now I lean toward keeping Friday as the target because of the partner deadline. Would a two-hour targeted check on those 20 failure cases tomorrow morning give us enough evidence to decide?"}]'
+  footer="Both replies hold a clear view on Friday. Only the second turns a clash into a shared check."
+>
+
+**Figure 5.** Original fictional workplace disagreement illustrating
+conversational receptiveness in speech or chat. Informed by interpersonal
+receptiveness research; not an experimental test of a specific script.[^minson2022][^yeomans2020]
+
+</TasteVisual>
+
+<details>
+<summary>Read the conversation diagnosis and tradeoff</summary>
+
+The first reply frames a colleague's caution as incompetence ("completely
+misses the point") and closes the door with absolute certainty. Even when the
+deadline is genuine, that tone invites silent withdrawal or an escalating
+argument.
+
+The second reply combines three receptive moves without dropping the deadline:
+it names a shared goal (not shipping a broken edge case), acknowledges the
+specific worry (the missing slice), hedges lightly ("I lean toward"), and
+proposes a bounded check. The tradeoff is honesty: receptive phrasing only
+builds trust if you are genuinely willing to reconsider if the targeted check
+uncovers a real failure.
+
+</details>
+
+## 4. Writing and choosing the right medium
+
+Live voice excels at rapid repair, warmth, and real-time alignment, yet spoken
+words vanish the moment the call ends. Writing provides the exact strengths
+voice lacks: you can revise privately before sending (*revisability*), and
+readers can inspect dense details, numbers, and agreements at their own pace
+days later (*reviewability*).[^clark1991]
+
+### Conveyance versus convergence
+
+Alan Dennis, Robert Fuller, and Joseph Valacich's **Media Synchronicity Theory
+(MST)** explains how to pair voice and writing cleanly. MST separates
+communication work into two processes: **conveyance** (sharing new information
+or detailed options so people can process them individually) and
+**convergence** (negotiating shared meaning, resolving ambiguity, and reaching
+a decision together).[^dennis2008]
+
+MST predicts that **conveyance** generally works better in lower-synchronicity
+written media, while **convergence** works better in higher-synchronicity live
+voice or in-person dialogue.[^dennis2008] Combining MST with Clark and
+Brennan's grounding constraints and Kumar and Epley's connection findings
+produces a clear decision guide.
+
+<FocusCanvas size="wide" label="Choosing a communication medium across live voice and written text">
+<ComparisonTable
+  id="medium-comparison"
+  title="Choosing a medium: live voice versus written text"
+  label="Comparison of four communication media across grounding strengths, failure modes, and when to switch"
+  itemLabel="media"
+>
+
+| Medium | Best suited for | Grounding strengths | Common failure mode | Switch when |
+| --- | --- | --- | --- | --- |
+| Live voice or video call | Convergence: resolving ambiguity, aligning on tradeoffs, nuanced or sensitive feedback | Cotemporality, vocal tone, rapid repair, and stronger social connection than text[^clark1991][^dennis2008][^kumar2021] | Spoken agreements fade afterward (*evanescence*) unless recapped in writing[^clark1991] | Complex numbers or specifications need a reviewable pre-read before people talk |
+| In-person conversation | High-stakes trust building, whiteboard design collaboration, difficult repair | Full copresence, shared visual workspace, and lowest repair cost[^clark1991] | Unstructured meetings burn live time on background that belonged in a written note | Distributed teammates need an asynchronous written record to review or weigh in |
+| Short chat message | Quick status checks, lightweight coordination, pointers, and brief confirmations | Fast transmission and parallelism across small updates[^dennis2008] | Missing tone invites egocentric misreading; context fragments across long threads[^kruger2005] | A thread turns tense, passes five back-and-forth turns, or involves a real tradeoff |
+| Async document or memo | Conveyance: specifications, structured options, analysis, and durable decisions | High revisability and reviewability; readers absorb dense detail at their own pace[^clark1991][^dennis2008] | Bloated drafts go unread or bury the actual decision beneath polite filler | Comments loop past two rounds or readers interpret the same section differently |
+
+</ComparisonTable>
+</FocusCanvas>
+
+For complex decisions, the strongest pattern is a deliberate sequence rather
+than picking one side: **convey background in a short written note, converge in
+a focused live voice conversation, then write down the agreed decision and
+owners in three lines.** Each medium handles the half of grounding it does
+best.[^clark1991][^dennis2008]
+
+### Writing for finite attention
+
+When you do choose writing, your reader is working inside a strict attention
+budget. Put the **recommendation, key tradeoff, and explicit ask** at the top,
+and keep verified facts separate from assumptions and open questions. [Figure 6](#figure-6)
+contrasts a padded, smooth-sounding update with a concise, decision-ready note.
+
+<TasteVisual
+  id="figure-6"
+  kind="writing"
+  title="From polished AI bloat to a clear human update"
+  cardsJson='[{"label":"Before (AI-padded update)","headline":"Smooth surface, hidden decision","body":"I wanted to share a quick update on our ongoing evaluation initiative. We have made strong cross-functional momentum optimizing the retrieval pipeline and exploring several promising approaches to elevate user outcomes. We will continue iterating closely and align on next steps soon."},{"label":"After (clear human update)","headline":"Point, tradeoff, and ask up front","body":"Recommendation: ship the hybrid reranker on Thursday, but keep the fallback path enabled for one week. Latency rose by 45 ms on long queries while top-3 accuracy improved from 71% to 84% on our 200-case eval set. Need Maya to confirm the latency budget by Wednesday at 3 pm."}]'
+  footer="Ask what the reader can actually decide or verify after reading each version."
+>
+
+**Figure 6.** Original fictional project update comparing surface polish
+against decision-ready specificity. Illustrates the writing-reading asymmetry
+discussed in Section 5; numbers are fictional teaching values.[^noy2023][^workslop2025]
+
+</TasteVisual>
+
+<details>
+<summary>Read the editing diagnosis and tradeoff</summary>
+
+The first version sounds confident and fluent yet gives the reader nothing
+verifiable to act on: no metric, no risk, no owner, and no deadline. Every
+recipient has to spend extra messages uncovering what actually changed.
+
+The second version compresses the same update into four checkable pieces: the
+recommendation, the exact tradeoff with sample size, the safeguard, and a named
+ask with a deadline. Specificity exposes your reasoning to challenge, which is
+precisely how a team catches errors before shipping.
+
+</details>
+
+## 5. How AI reshapes both speaking and writing
+
+Now bring generative AI into this picture. Jeffrey Hancock, Mor Naaman, and
+Karen Levy define **AI-Mediated Communication (AI-MC)** as interpersonal
+communication in which an intelligent system modifies, augments, or generates
+messages on a communicator's behalf.[^hancock2020] That shift hits writing and
+live voice in complementary ways.
+
+### In writing: cheap polish, fixed attention, and trust penalties
+
+The productivity gain in rough drafting is real. In a preregistered online
+experiment with 453 college-educated professionals performing midlevel writing
+tasks (press releases, short reports, analysis plans, and sensitive emails),
+Shakked Noy and Whitney Zhang found that ChatGPT access cut average completion
+time by **40%** and increased blindly graded output quality by **18%**, with
+the largest improvements for lower-baseline writers.[^noy2023]
+
+Inside real teams, however, communication is two-sided: collapsing the cost of
+drafting shifts the cognitive load onto readers ([Figure 7](#figure-7)). In a
+September 2025 online survey of 1,150 full-time U.S. desk workers by BetterUp
+Labs and the Stanford Social Media Lab, **40%** reported receiving
+low-substance, AI-generated **"workslop"** in the prior month, reporting nearly
+**two hours** on average to resolve or clean up each incident.[^workslop2025]
+Because this is an industry-university self-report survey rather than a
+peer-reviewed randomized trial, its cost projections should be treated as
+directional rather than exact. Even with that caveat, it names a widespread
+reality: slick text that looks finished while forcing colleagues to do the real
+thinking.
+
+Three peer-reviewed experiments reveal a parallel **attribution and trust
+penalty** when AI authorship becomes visible or suspected:
+
+- **Smart replies and suspicion.** In two randomized experiments on algorithmic
+  response suggestions, Jess Hohenstein and colleagues found that smart replies
+  increased communication speed, positive emotional phrasing, and perceived
+  closeness, yet participants *suspected* of using algorithmic replies were
+  evaluated more negatively as partners.[^hohenstein2023]
+- **Feeling heard versus the AI label.** Yidan Yin, Nan Jia, and Cheryl Wakslak
+  found that AI-generated supportive responses made recipients feel *more*
+  heard than untrained human responses because the model detected emotions well
+  and avoided premature advice. Yet once recipients knew a response came from
+  AI, they felt significantly less heard from the identical text.[^yin2024]
+- **Workplace competence penalties.** Across four preregistered experiments
+  involving 4,439 participants, Jessica Reif, Richard Larrick, and Jack Soll
+  found that workers who used AI tools anticipated and received negative
+  evaluations of competence and motivation, spilling over into assessments of
+  job candidates.[^reif2025]
+
+<SourceFigure
+  id="figure-7"
+  minWidth={680}
+  src="/figures/human-capabilities/communication/ai-communication-paradox.jpg"
+  alt="The AI Communication Paradox: Cheap Polish, Fixed Attention. Left box: 1. Generation Cost Collapses, drafting becomes 40 percent faster, smoother, longer. Two paths branch right. Top coral path, Unedited Broadcast, leads to 2. Fixed Reader Attention, reader pays the cleanup tax of workslop and cognitive overload, and 3. Trust and Evaluation Penalty, suspected AI authorship lowers perceived sincerity, feeling heard, and competence. Bottom teal path, Intentional Grounding, leads to 2. Human Editing and Compression, cut bloat and keep stakes and judgment human, and 3. Shared Understanding, faster alignment, preserved trust, lower reader effort."
+>
+  <div slot="image">
+
+![The AI Communication Paradox: Cheap Polish, Fixed Attention. Left box: 1. Generation Cost Collapses, drafting becomes 40 percent faster, smoother, longer. Two paths branch right. Top coral path, Unedited Broadcast, leads to 2. Fixed Reader Attention, reader pays the cleanup tax of workslop and cognitive overload, and 3. Trust and Evaluation Penalty, suspected AI authorship lowers perceived sincerity, feeling heard, and competence. Bottom teal path, Intentional Grounding, leads to 2. Human Editing and Compression, cut bloat and keep stakes and judgment human, and 3. Shared Understanding, faster alignment, preserved trust, lower reader effort.](/figures/human-capabilities/communication/ai-communication-paradox.jpg)
+
+  </div>
+
+**Figure 7.** The AI communication paradox. Latent Light synthesis contrasting
+unedited AI broadcast with human-owned grounding across writing productivity,
+reader burden, and attribution studies.[^noy2023][^workslop2025][^hohenstein2023][^yin2024][^reif2025]
+
+</SourceFigure>
+
+These studies capture evolving workplace norms, and evaluators who use AI
+frequently themselves often judge AI use less harshly. Still, the durable
+strategy is clear: use AI to **compress, structure, and pressure-test** your
+draft, then own the final wording, stakes, and personal care yourself.
+
+### In live voice: rehearsal, translation, and human presence
+
+Voice AI is also changing spoken communication, especially as real-time
+speech-to-speech and [full-duplex models](/full-duplex-models/) mature. Three
+practical uses stand out where AI strengthens human voice rather than replacing
+it:
+
+- **Voice-first drafting (speak aloud, then compress).** Speaking a rough
+  explanation aloud for two minutes often surfaces your real priorities faster
+  than staring at a blank editor. AI transcription and summarization can then
+  turn that spoken brain-dump into a tight three-bullet written note, as long as
+  you edit out filler and verify every claim.
+- **Rehearsing high-stakes live conversations.** Practicing a tough Q&A, a
+  three-minute pitch, or a difficult 1:1 with a responsive voice model lets you
+  test where you ramble, hear awkward transitions, and tighten your opening
+  headline before stepping into the room.
+- **Lowering language barriers.** Real-time speech translation and live
+  captioning help multilingual teams follow fast spoken discussions with less
+  fatigue, though subtle idioms, irony, and pacing still benefit from slower
+  speaking and brief written recaps.
+
+Notice the mirror image of the writing paradox: because AI makes synthetic
+fluency effortless in text and increasingly in speech, **unscripted human vocal
+presence, real-time listening, and genuine accountability become stronger trust
+signals, not weaker ones.**[^schroeder2015][^yin2024]
+
+### Clear intent transfers to AI agents too
+
+Specifying the goal, key constraints, and what counts as a good outcome is now
+a shared discipline across collaborating with teammates and directing
+[AI agents](/agents/). Ambiguity in your own thinking shows up immediately
+either way.
+
+## 6. Where better speaking or writing is not enough
+
+Honest communication practice recognizes when better words or delivery cannot
+solve the underlying problem:
+
+- **Hierarchy and self-censorship.** Across four studies, James Detert and Amy
+  Edmondson found that employees carry internalized **implicit voice
+  theories**, taken-for-granted rules about when speaking up upward is risky
+  (assuming bosses treat critique as a personal attack, believing you need
+  airtight proof before raising an early concern, or fearing public
+  embarrassment of a leader). These beliefs explained workplace silence *above
+  and beyond* leader openness and general psychological safety.[^detert2011]
+  Telling junior teammates to "just speak up" ignores perceived career risk;
+  leaders have to actively invite early, imperfect concerns and reward people
+  who surface bad news.
+- **Cultural tempo and local norms.** Even small cross-linguistic differences
+  in turn-taking gaps (within a few hundred milliseconds) shape whether a
+  speaker feels rushed, hesitant, or abrupt.[^stivers2009] Directness, silence,
+  and disagreement also carry different social meanings across cultures and
+  professions. Rather than stereotyping groups or assuming one style is
+  neutral, make team norms explicit: agree on how people interrupt politely,
+  what "looks good" commits to, and when to move from chat to a voice call.
+- **Conflicting incentives.** Sometimes both sides understand each other
+  perfectly and still want incompatible outcomes. Grounding surfaces a real
+  tradeoff; resolving it requires negotiation or an explicit decision owner
+  rather than another round of wordsmithing.
+
+## A two-week practice experiment
+
+Like the experiments in [High Agency](/human-capabilities/high-agency/) and
+[Taste](/human-capabilities/taste/), this schedule is a practical proposal from
+Latent Light informed by the research above, not a validated clinical program.
+Test it across one real team or recurring set of conversations.
+
+| Period | Practice and check |
+| --- | --- |
+| Days 1 to 3 | **Lead with the headline in live speech.** In two meetings or calls, pause two seconds before answering a hard question, give your bottom-line answer in one sentence, signpost at most two reasons, and ask a check question back. |
+| Days 4 to 6 | **Switch mediums deliberately once.** Pick one chat thread stuck past five turns and move it to a five-minute voice call (convergence), then post a three-line written recap. Take one meeting spent reading background aloud and send a short written pre-read instead (conveyance). |
+| Days 7 to 10 | **Practise grounded listening and receptiveness.** In two live conversations, summarize the other person's core concern before replying ("So the main risk you see is X, did I get that right?"), ask one genuine follow-up question, and test receptive framing in one real disagreement. |
+| Days 11 to 14 | **Cut one written draft in half.** Take a real update or proposal, especially one drafted with AI, strip filler openings, put the recommendation, tradeoff, owner, and deadline in the first four lines, and add one honest uncertainty in your own words. |
+
+Watch for observable changes rather than a vague sense of eloquence: shorter
+live answers that stay on point, fewer tangled chat threads, earlier surfacing
+of real risks, and conversations where people feel genuinely heard even when
+views differ.
+
+## Communication, taste, and agency work together
+
+Across Latent Light's Human Capabilities notes, these three disciplines form
+one connected loop:
+
+- [High Agency](/human-capabilities/high-agency/) chooses a worthwhile
+  direction and takes a bounded step into reality.
+- [Taste](/human-capabilities/taste/) notices what matters, judges fit against
+  the brief, and refines the work.
+- **Communication** turns private understanding into shared understanding,
+  through live voice, attentive listening, and clear writing, so other people
+  can challenge, trust, and build on the work with you.
+
+When software can generate fluent words on demand, the human edge is not
+producing more volume. It is speaking clearly under real-time pressure,
+listening closely enough to update your own view, choosing the right medium for
+the job, and checking whether understanding is truly shared.
+
+[^clark1991]: Herbert H. Clark and Susan E. Brennan. [Grounding in communication](https://doi.org/10.1037/10096-006), in *Perspectives on Socially Shared Cognition*, American Psychological Association, 1991, pages 127–149. Common ground, coordination of content and process, and media grounding constraints.
+[^keysar2002]: Boaz Keysar and Anne S. Henly. [Speakers' overestimation of their effectiveness](https://doi.org/10.1111/1467-9280.00439), *Psychological Science* 13(3), 2002, pages 207–212 (PMID 12009039).
+[^kruger2005]: Justin Kruger, Nicholas Epley, Jason Parker, and Zhi-Wen Ng. [Egocentrism over e-mail: Can we communicate as well as we think?](https://doi.org/10.1037/0022-3514.89.6.925), *Journal of Personality and Social Psychology* 89(6), 2005, pages 925–936 (PMID 16393025). Five experiments on tone overconfidence and egocentrism.
+[^stivers2009]: Tanya Stivers, N. J. Enfield, Penelope Brown, Christina Englert, Makoto Hayashi, Trine Heinemann, Gertie Hoymann, Federico Rossano, Jan Peter de Ruiter, Kyung-Eun Yoon, and Stephen C. Levinson. [Universals and cultural variation in turn-taking in conversation](https://doi.org/10.1073/pnas.0903616106), *Proceedings of the National Academy of Sciences* 106(26), 2009, pages 10587–10592.
+[^levinson2015]: Stephen C. Levinson and Francisco Torreira. [Timing in turn-taking and its implications for processing models of language](https://doi.org/10.3389/fpsyg.2015.00731), *Frontiers in Psychology* 6, article 731, 2015. Turn gaps (~200 ms) versus language production latencies (>600 ms).
+[^schroeder2015]: Juliana Schroeder and Nicholas Epley. [The Sound of Intellect: Speech Reveals a Thoughtful Mind, Increasing a Job Candidate's Appeal](https://doi.org/10.1177/0956797615572906), *Psychological Science* 26(6), 2015, pages 877–891.
+[^kumar2021]: Amit Kumar and Nicholas Epley. [It's surprisingly nice to hear you: Misunderstanding the impact of communication media can lead to suboptimal choices of how to connect with others](https://doi.org/10.1037/xge0000962), *Journal of Experimental Psychology: General* 150(3), 2021, pages 595–607.
+[^clark2002]: Herbert H. Clark and Jean E. Fox Tree. [Using uh and um in spontaneous speaking](https://doi.org/10.1016/S0010-0277(02)00017-3), *Cognition* 84(1), 2002, pages 73–111 (PMID 12062148).
+[^mayer2024]: Richard E. Mayer. [The Past, Present, and Future of the Cognitive Theory of Multimedia Learning](https://doi.org/10.1007/s10648-023-09842-1), *Educational Psychology Review* 36(1), 2024. Dual-channel processing, limited capacity, coherence, and redundancy principles.
+[^kluger2022]: Avraham N. Kluger and Guy Itzchakov. [The Power of Listening at Work](https://doi.org/10.1146/annurev-orgpsych-012420-091013), *Annual Review of Organizational Psychology and Organizational Behavior* 9(1), 2022, pages 121–146. Synthesis of workplace listening and episodic listening theory.
+[^huang2017]: Karen Huang, Michael Yeomans, Alison Wood Brooks, Julia Minson, and Francesca Gino. [It doesn't hurt to ask: Question-asking increases liking](https://doi.org/10.1037/pspi0000097), *Journal of Personality and Social Psychology* 113(3), 2017, pages 430–452 (PMID 28447835).
+[^kluger2019]: Avraham N. Kluger and Thomas E. Malloy. [Question asking as a dyadic behavior](https://doi.org/10.1037/pspi0000156), *Journal of Personality and Social Psychology* 117(6), 2019, pages 1127–1138 (PMID 31714108). Social Relations Model reanalysis of Study 3 in Huang et al. (2017).
+[^minson2022]: Julia A. Minson and Frances S. Chen. [Receptiveness to Opposing Views: Conceptualization and Integrative Review](https://doi.org/10.1177/10888683211061037), *Personality and Social Psychology Review* 26(2), 2022, pages 93–111.
+[^yeomans2020]: Michael Yeomans, Julia A. Minson, Hanne K. Collins, Frances S. Chen, and Francesca Gino. [Conversational receptiveness: Improving engagement with opposing views](https://doi.org/10.1016/j.obhdp.2020.03.011), *Organizational Behavior and Human Decision Processes* 160, 2020, pages 131–148.
+[^dennis2008]: Alan R. Dennis, Robert M. Fuller, and Joseph S. Valacich. [Media, Tasks, and Communication Processes: A Theory of Media Synchronicity](https://doi.org/10.2307/25148857), *MIS Quarterly* 32(3), 2008, pages 575–600. Conveyance versus convergence and five media capabilities.
+[^hancock2020]: Jeffrey T. Hancock, Mor Naaman, and Karen Levy. [AI-Mediated Communication: Definition, Research Agenda, and Ethical Considerations](https://doi.org/10.1093/jcmc/zmz022), *Journal of Computer-Mediated Communication* 25(1), 2020, pages 89–100.
+[^noy2023]: Shakked Noy and Whitney Zhang. [Experimental evidence on the productivity effects of generative artificial intelligence](https://doi.org/10.1126/science.adh2586), *Science* 381(6654), 2023, pages 187–192. Preregistered online experiment with 453 college-educated professionals on midlevel writing tasks.
+[^workslop2025]: BetterUp Labs and Stanford Social Media Lab. [Workslop: The Hidden Cost of AI-Generated Busywork](https://www.betterup.com/workslop), September 2025. Industry-university online survey of 1,150 full-time U.S. desk workers; checked December 28, 2026.
+[^hohenstein2023]: Jess Hohenstein, René F. Kizilcec, Dominic DiFranzo, Zhila Aghajari, Hannah Mieczkowski, Karen Levy, Mor Naaman, Jeffrey T. Hancock, and Malte F. Jung. [Artificial intelligence in communication impacts language and social relationships](https://doi.org/10.1038/s41598-023-30938-9), *Scientific Reports* 13, article 5487, 2023. Two randomized experiments on algorithmic smart replies and suspicion penalties.
+[^yin2024]: Yidan Yin, Nan Jia, and Cheryl J. Wakslak. [AI can help people feel heard, but an AI label diminishes this impact](https://doi.org/10.1073/pnas.2319112121), *Proceedings of the National Academy of Sciences* 121(14), e2319112121, 2024.
+[^reif2025]: Jessica A. Reif, Richard P. Larrick, and Jack B. Soll. [Evidence of a social evaluation penalty for using AI](https://doi.org/10.1073/pnas.2426766122), *Proceedings of the National Academy of Sciences* 122(19), e2426766122, 2025 (PMID 40339114). Four preregistered experiments (N = 4,439).
+[^detert2011]: James R. Detert and Amy C. Edmondson. [Implicit Voice Theories: Taken-for-Granted Rules of Self-Censorship at Work](https://doi.org/10.5465/amj.2011.61967925), *Academy of Management Journal* 54(3), 2011, pages 461–488.

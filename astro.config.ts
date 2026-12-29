@@ -187,6 +187,7 @@ const nimbusConfig = defineNimbusConfig({
       { label: "Human Capabilities", items: [
         { label: "High agency", link: "/human-capabilities/high-agency/" },
         { label: "Taste", link: "/human-capabilities/taste/" },
+        { label: "Communication", link: "/human-capabilities/communication/" },
       ] },
       { label: "Products & Markets", items: [
         { label: "AI Landscapes", items: [

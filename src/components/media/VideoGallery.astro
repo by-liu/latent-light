@@ -3,27 +3,29 @@ import Icon from '@cloudflare/nimbus-docs/components/Icon.astro';
 import {Embed} from '../ui/embed';
 import {readGalleryVideos,videoWatchUrl} from '../../../plugins/video-gallery.mjs';
 interface Video {id:string;youtubeId:string;title:string;duration:string;description:string;poster:string;transcriptId:string;}
-interface Props {id:string;videosJson:string;label?:string;}
-const {id,videosJson,label='Short videos'}=Astro.props;
+interface Props {id:string;videosJson:string;label?:string;layout?:'portrait'|'landscape';}
+const {id,videosJson,label='Short videos',layout='portrait'}=Astro.props;
 const videos:Video[]=readGalleryVideos(videosJson);
+const isLandscape=layout==='landscape';
+const singleVideo=videos.length===1;
 ---
-<section {id} class="video-gallery" data-video-gallery aria-label={label}>
+<section {id} class:list={['video-gallery',{'is-landscape':isLandscape,'is-single':singleVideo}]} data-video-gallery aria-label={label}>
   <div class="video-layout">
   <div class="video-stages">
     {videos.map((video,i)=><article id={`video-${video.id}`} class="video-stage" hidden={i!==0}>
       <div class="video-frame">
         <a class="video-poster" data-video-play href={videoWatchUrl(video)} target="_blank" rel="noopener" aria-label={`Play ${video.title}, ${video.duration}`}>
-          <img src={video.poster} alt="" width="480" height="853" loading={i===0?'eager':'lazy'} decoding="async" />
+          <img src={video.poster} alt="" width={isLandscape?1280:480} height={isLandscape?720:853} loading={i===0?'eager':'lazy'} decoding="async" />
           <span class="video-duration" aria-hidden="true">{video.duration}</span>
           <span class="video-play"><Icon name="ph:play-fill" size={20} aria-hidden="true" /><span>Play video</span></span>
         </a>
         <div class="video-host" hidden></div>
         <template data-video-template>
-          <Embed src={`https://www.youtube-nocookie.com/embed/${video.youtubeId}?autoplay=1&playsinline=1&rel=0&cc_load_policy=1&cc_lang_pref=en`} title={video.title} ratio="9/16" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" />
+          <Embed src={`https://www.youtube-nocookie.com/embed/${video.youtubeId}?autoplay=1&playsinline=1&rel=0&cc_load_policy=1&cc_lang_pref=en`} title={video.title} ratio={isLandscape?'16/9':'9/16'} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" />
         </template>
       </div>
       <div class="video-copy">
-        <span class="video-eyebrow">Video {i+1} of {videos.length} · {video.duration}</span>
+        <span class="video-eyebrow">{singleVideo?`Video overview · ${video.duration}`:`Video ${i+1} of ${videos.length} · ${video.duration}`}</span>
         <h3>{video.title}</h3>
         <p>{video.description}</p>
         <div class="video-links"><a href={`#${video.transcriptId}`}>Read transcript</a><a href={videoWatchUrl(video)} target="_blank" rel="noopener" aria-label={`Watch ${video.title} on YouTube`}>YouTube <Icon name="ph:arrow-up-right" size={13} aria-hidden="true" /></a></div>
@@ -31,12 +33,12 @@ const videos:Video[]=readGalleryVideos(videosJson);
       </div>
     </article>)}
   </div>
-  <div class="video-choices">
+  {!singleVideo && <div class="video-choices">
     <p class="choices-heading" id={`${id}-choices`}>Choose a short video</p>
     <ol class="video-list" aria-labelledby={`${id}-choices`}>
       {videos.map((video,i)=><li>
         <a class="video-choice" data-video-select={video.id} href={videoWatchUrl(video)} target="_blank" rel="noopener" aria-current={i===0?'true':undefined} aria-label={`Play ${video.title}, ${video.duration}`}>
-          <img src={video.poster} alt="" width="480" height="853" loading="eager" decoding="async" />
+          <img src={video.poster} alt="" width={isLandscape?160:480} height={isLandscape?90:853} loading="eager" decoding="async" />
           <span class="choice-copy"><span class="choice-number">0{i+1} · {video.duration}</span><span class="choice-title">{video.title}</span></span>
           <Icon name="ph:play-fill" size={16} aria-hidden="true" />
         </a>
@@ -44,7 +46,8 @@ const videos:Video[]=readGalleryVideos(videosJson);
     </ol>
     <p class="gallery-hint">Select Play or a clip to load YouTube.</p>
     <p class="sr-only" data-video-status aria-live="polite"></p>
-  </div>
+  </div>}
+  {singleVideo && <p class="sr-only" data-video-status aria-live="polite"></p>}
   </div>
   <div class="gallery-reading"><slot /></div>
 </section>
@@ -128,6 +131,10 @@ const videos:Video[]=readGalleryVideos(videosJson);
   .gallery-reading :global(details){border:1px solid var(--nb-border);border-radius:.6rem;margin:.7rem 0;padding:.8rem .95rem;}
   .gallery-reading :global(summary){cursor:pointer;font-size:.82rem;font-weight:550;line-height:1.6;}.gallery-reading :global(summary:focus-visible){outline:2px solid var(--nb-ring);outline-offset:3px;border-radius:.2rem;}
   .gallery-reading :global(details p){font-size:.85rem;line-height:1.8;margin:1rem 0 0;}
-  @container(min-width:580px){.video-layout{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);}.video-stage{max-width:360px;margin-inline:0;}}
+  .is-landscape .video-stage{max-width:100%;}
+  .is-landscape .video-frame{aspect-ratio:16/9;}
+  .is-landscape .video-poster img{object-fit:cover;}
+  .is-landscape .video-choice img{width:5.5rem;aspect-ratio:16/9;}
+  @container(min-width:580px){.video-layout{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);}.is-single .video-layout{grid-template-columns:1fr;}.video-stage{max-width:360px;margin-inline:0;}.is-landscape .video-stage{max-width:100%;}}
   @media print{.video-layout{display:block;}.video-stage[hidden]{display:block!important;}.video-stage{max-width:none;break-inside:avoid;margin-bottom:1rem;}.video-frame,.video-close,.video-choices{display:none!important;}.video-links{display:block;}.gallery-reading :global(details){break-inside:avoid;}}
 </style>

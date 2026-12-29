@@ -1,0 +1,51 @@
+{
+  "schema_version": 3,
+  "topic_id": "communication",
+  "status": "complete",
+  "coverage": {
+    "foundations_grounding": "complete",
+    "speaking_and_live_voice": "complete",
+    "listening_questioning_disagreement": "complete",
+    "writing_and_medium_choice": "complete",
+    "ai_reshaping_voice_and_writing": "complete",
+    "structural_limits_and_counterevidence": "complete"
+  },
+  "open_questions": [
+    "How workplace social evaluation penalties for AI-assisted writing and voice tools evolve as disclosure norms mature beyond 2025-2026.",
+    "Whether long-term field trials confirm or moderate self-reported 'workslop' cleanup time across diverse industries."
+  ],
+  "recommended_next_direction": null,
+  "last_seen": "2026-12-29T06:51:00Z",
+  "output": {
+    "kind": "site-page",
+    "path": "src/content/docs/human-capabilities/communication.mdx",
+    "status": "reviewed",
+    "revision": 3,
+    "updated": "2026-12-28",
+    "evidence_cutoff": "2026-12-28",
+    "audience": "Curious builders, researchers, engineers, and general readers navigating human collaboration across voice and writing in the AI era"
+  },
+  "quality_gate": {
+    "evidence_verified": true,
+    "contradictions_reviewed": true,
+    "output_reviewed": true,
+    "visuals_reviewed": true
+  },
+  "delivery_checks": {
+    "validation": {
+      "status": "passed",
+      "method": "mise exec node@24.21.0 -- npm run validate (49/49 deployment tests, all content tests including media-content, astro check 0 errors, 121 pages built, 120 files lint clean)",
+      "checked_at": "2026-12-29T06:49:53Z"
+    },
+    "rendering": {
+      "status": "passed",
+      "method": "High-resolution inspection of all three editorial figures and the 1280x720 YouTube thumbnail/poster plus live local preview check at http://127.0.0.1:4327/human-capabilities/communication/ confirming 24/24 TOC links match DOM IDs and HTTP 200 on all assets",
+      "checked_at": "2026-12-29T06:50:20Z"
+    },
+    "exports": {
+      "status": "passed",
+      "method": "Verified dist/human-capabilities/communication/index.md exports the YouTube overview link (WUcFxrM2a_I), 8:52 duration, NotebookLM disclosure, full transcript, all seven figures, medium comparison table, and all 22 footnotes without raw component markup",
+      "checked_at": "2026-12-29T06:50:20Z"
+    }
+  }
+}
