@@ -1,7 +1,7 @@
 ---
 title: Decision Models — Single-Pass Judgment and System-One AI
 description: How non-autoregressive decision models work, how they differ from LLMs and VLMs, their architectures and calibration training methods, closed and open-source releases, and where one-pass judgment breaks down.
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-30
 ---
 
 import FocusCanvas from '../../../components/FocusCanvas.astro';
@@ -75,6 +75,8 @@ Beneath the shared System-One API, 2026 research and open-weight releases conver
 </SourceFigure>
 </FocusCanvas>
 
+**One universal readout, not one head per task:** Unlike classic BERT or ResNet classifiers that train a separate classification head for each dataset, general-purpose decision models use **one shared readout** across arbitrary new tasks. For bounded tasks (up to ~255 options), the candidate option texts are passed directly in the input alongside the context and question. Depending on the recipe, the readout either **slices the <MathExpression tex="K" /> active option IDs** from the LM head or a small canonical slot bank (such as `A`–`Z` or up to ~256 single-token slots), or applies a **shared per-option scalar scorer** to each candidate representation before softmax. Passing options in the input is what unlocks zero-shot transfer across `Noul`, `Choice`, and `Score`—and also explains why `Choice` caps around ~255 options before prompt tokens and attention dilution favor a dedicated taxonomy head or retrieval shortlist.
+
 ### 1. Block-bidirectional shared-prefix backbones (`Mammoth-1`, `Elephant-1`)
 
 A standard causal Transformer forces every token to attend only to earlier tokens. That creates a subtle pathology for multiple-choice decisions: Option A cannot see Option D, making predictions sensitive to option order and weakening direct comparison across candidates.
@@ -105,10 +107,10 @@ For ultra-low-latency edge, local CPU, or multimodal hot paths, three specialize
 
 ## Training and calibration methods
 
-Why can't you just prompt a standard RLHF or reasoning LLM to *"output a confidence score from 0 to 100"*? Because standard post-training optimizes the wrong objective:
+Why can't you just prompt a standard RLHF or reasoning LLM to *"output a confidence score from 0 to 100"*? Base pretrained models are trained with next-token cross-entropy (a proper scoring rule) and are often reasonably calibrated, but standard post-training optimizes objectives whose optimum is sharp commitment rather than honest probabilities:
 
 - **RLHF** rewards responses that human raters find fluent, decisive, and persuasive, which systematically pushes token probabilities toward extreme confidence (0.99 or 0.01) even when the model is guessing.
-- **RLVR** (Reinforcement Learning with Verifiable Rewards) rewards getting the final answer right via binary pass/fail rollouts, encouraging aggressive commitment rather than honest uncertainty quantification.
+- **RLVR** (Reinforcement Learning with Verifiable Rewards) rewards getting the final answer right via binary 0/1 pass/fail rollouts. If option A is correct 70% of the time and option B 30%, betting deterministically on A earns expected reward <MathExpression tex="0.70" />, whereas sampling at the true 70/30 split earns only <MathExpression tex="0.7^2 + 0.3^2 = 0.58" />. Standard RL policy updates therefore concentrate probability mass onto the single highest-reward mode and sharpen logits over time.
 
 Decision models replace or augment those objectives with **calibration-first training** ([Figure 3](#figure-3)).
 
@@ -126,11 +128,11 @@ Decision models replace or augment those objectives with **calibration-first tra
 
 ### Proper scoring rules and RLCD
 
-TypeSafe AI trains Jev with **RLCD (Reinforcement Learning for Calibrated Decisions)**, replacing preference rewards with **strictly proper scoring rules**.[^rlcd] A scoring rule is strictly proper if a model maximizes its expected reward *if and only if* its predicted probability vector <MathExpression tex="p" /> equals the true underlying outcome distribution <MathExpression tex="y" />. Two classic proper scoring objectives underpin both RLCD and calibration fine-tuning ([Equation (2)](#equation-2)):[^rlcd][^mammoth]
+TypeSafe AI trains Jev with **RLCD (Reinforcement Learning for Calibrated Decisions)**, replacing preference or binary pass/fail rewards with **continuous rewards** derived from **strictly proper scoring rules** across all <MathExpression tex="K" /> outcomes (`Noul` with <MathExpression tex="K = 2" />, multi-way `Choice` up to <MathExpression tex="K = 255" />, `Score` rubrics with 2 to 10 levels, and optional `Abstain`).[^rlcd] A scoring rule is strictly proper if a model maximizes its expected reward *if and only if* its predicted probability vector <MathExpression tex="p" /> matches the true underlying outcome distribution. Two classic proper scoring objectives underpin both RLCD and calibration fine-tuning ([Equation (2)](#equation-2)), where <MathExpression tex="y" /> is the observed one-hot (or target) outcome vector over the <MathExpression tex="K" /> options:[^rlcd][^mammoth]
 
 <MathExpression display number="2" tex="\mathcal{L}_{\mathrm{log}}(p, y) = -\sum_{k=1}^{K} y_k \log p_k, \qquad \mathcal{L}_{\mathrm{Brier}}(p, y) = \sum_{k=1}^{K} (p_k - y_k)^2" />
 
-In [Equation (2)](#equation-2), log-loss penalizes confident mistakes exponentially (<MathExpression tex="-\log(0.01) \approx 4.61" /> versus <MathExpression tex="-\log(0.5) \approx 0.69" />), while Brier score provides a bounded quadratic penalty over the full probability simplex. Under either objective, a model that predicts 0.99 on uncertain edge cases suffers steep negative reward until its stated confidence matches its true empirical hit rate.[^rlcd]
+In [Equation (2)](#equation-2), <MathExpression tex="\mathcal{L}_{\mathrm{log}}" /> is identical to **categorical cross-entropy** (reducing to negative log-likelihood <MathExpression tex="-\log p_c" /> for a one-hot true class <MathExpression tex="c" />). Both losses share the same calibrated optimum, but shape optimization differently: log-loss penalizes confident mistakes without bound (<MathExpression tex="-\log(0.01) \approx 4.61" /> versus <MathExpression tex="-\log(0.5) \approx 0.69" />), while Brier score applies a bounded quadratic penalty over the full probability simplex, making RL reward variance easier to control. Under either objective, predicting 0.99 on uncertain edge cases incurs a steep penalty whenever the minority outcome occurs, pulling stated confidence toward the true empirical hit rate.[^rlcd]
 
 ### Four practical ingredients in open training recipes
 
@@ -281,6 +283,31 @@ A strong skeptical literature emerged almost immediately alongside the hype. Mos
 **Figure 8.** Real empirical evidence that high confidence thresholds do not stop adversarial hijacks: red bars mark decisions flipped to a wrong option while still exceeding <MathExpression tex="p \ge 0.85" />, and even unsuccessful attacks depress clean confidence below 0.85 across 66%–91% of cases. Original paper figure (`arXiv:2611.03759`).[^jevbreak]
 </SourceFigure>
 </FocusCanvas>
+
+## Applied use case: open-world video ad recognition
+
+To see how these pieces fit together in a concrete system, consider a video-understanding service that inspects stream keyframes and must return `{"ad_name": AD_NAME, "confidence": p}`. Because new brands and campaigns appear constantly, `AD_NAME` is an **open answer space**, yet in practice ad traffic is heavily skewed, with roughly **1,000 familiar brands** accounting for a large share of impressions.
+
+A pure single-pass decision model cannot invent an unseen campaign name from scratch, while running autoregressive VLM decoding on every frame wastes GPU compute and yields poorly calibrated confidence scores. Combining shared-prefix KV reuse (`Visual Jev`), single-VLM System 1.5 control (`JeVLM`), and a lightweight decision head (`Laya` / `Inner Jev`) resolves both constraints inside **one loaded VLM checkpoint** ([Figure 9](#figure-9)).[^visual-jev][^jevlm][^laya][^inner-jev]
+
+<FocusCanvas size="wide" label="Single-VLM applied architecture for open-world video ad recognition combining a 1,001-way fast decision head, generative fallback, and calibrated Noul self-verification">
+<SourceFigure id="figure-9" src="/figures/decision-models/video-ad-recognition-case-study.svg" alt="Applied single-VLM architecture diagram for open-world video ad recognition: a Video Frame enters a single frozen VLM Vision Prefill stage once to populate a shared visual KV cache. On the top System-1 fast path, the hidden state h feeds a 1,001-way linear/MLP decision head (1,000 familiar brands plus Other/Abstain) with temperature-scaled softmax tau-1; when a known brand clears threshold p at least theta, it returns {ad_name, confidence} immediately with zero decode tokens. When Other/Abstain wins or p is below theta, the bottom System-2 fallback reuses the cached visual KV prefix on the same VLM to decode an open-world AD_NAME, then passes it to a single-pass System-1 Noul verifier asking whether the frame advertises AD_NAME using Yes/No logits and temperature scaling tau-2 to return a calibrated open-world score. A bottom calibration bar notes that tau-1 and tau-2 must be fitted on separate held-out video slices." minWidth={560}>
+<div slot="image">
+
+![Single-VLM open-world video ad recognition architecture](/figures/decision-models/video-ad-recognition-case-study.svg)
+
+</div>
+
+**Figure 9.** Applied single-VLM design for open-world video ad recognition: one frozen VLM encodes each frame once, resolves 1,000 familiar brands in a single pass, and reuses the same visual KV cache for open-ended fallback and calibrated `Noul` self-verification. Latent Light architectural synthesis informed by `Visual Jev`, `JeVLM`, `Laya`, and `Inner Jev`.[^visual-jev][^jevlm][^laya][^inner-jev]
+</SourceFigure>
+</FocusCanvas>
+
+### Four design decisions that make the pipeline work
+
+1. **One shared VLM and one visual prefill:** Rather than hosting separate decision and generative models in VRAM, a single frozen VLM (such as Qwen3.5/3.6-VL or Gemma 4) encodes the video frame once into a shared visual KV cache.[^visual-jev][^jevlm] If the frame escalates to fallback, the model skips re-encoding the image and reuses the warm KV prefix directly.
+2. **Handling 1,000 familiar brands without prompt bloat:** Unlike a general-purpose decision readout that passes <MathExpression tex="\le 255" /> options in the prompt, listing 1,000 ad names as input text burns thousands of prefill tokens and amplifies option-order bias.[^visual-jev] Instead, attach a compact fixed-taxonomy linear or two-layer MLP head (<MathExpression tex="W \in \mathbb{R}^{1001 \times d}" />) atop the frozen VLM's final-token hidden state <MathExpression tex="h \in \mathbb{R}^d" />, encoding **1,000 familiar brands plus one `Other / Abstain` class** directly in its output weights and scoring them symmetrically in a single pass (trained with log-loss or Brier score from [Equation (2)](#equation-2)). When the familiar catalog changes, only that small head needs updating. *(If the 1,000-brand list rotates daily with no labeled frames, substitute a two-stage hierarchical `Choice` or visual-embedding shortlist into a 10-way `Choice` + `Abstain` pass.)*
+3. **Getting a real confidence score on VLM fallback predictions:** Asking the fallback VLM to verbalize `"confidence": 0.92` in JSON produces systematically overconfident scores. Instead, once the fallback decodes a proposed `AD_NAME`, append a binary `Noul` verification prompt (*"Does this frame clearly advertise `{AD_NAME}`? Answer Yes or No."*) against the **same cached visual KV prefix**, slice the `Yes` / `No` logits ([Equation (1)](#equation-1)), and apply scalar temperature scaling <MathExpression tex="\tau_2" />. A length-normalized geometric mean probability over only the `AD_NAME` token span (excluding JSON syntax) can serve as a zero-extra-pass signal, though multi-token brand names inflate later subword probabilities and still require post-hoc Platt or isotonic calibration.
+4. **Calibrating each branch independently:** Fit <MathExpression tex="\tau_1" /> for the 1,001-way fast head and <MathExpression tex="\tau_2" /> for the fallback `Noul` verifier on separate held-out video slices, checking **ECE** ([Equation (3)](#equation-3)) on both paths. That ensures a downstream threshold such as `confidence >= 0.85` reflects the same ~85% empirical accuracy whether an ad came from the familiar catalog or the open-world fallback.
 
 ## Practical takeaway for builders
 

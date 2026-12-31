@@ -6,6 +6,7 @@ All three diagrams in this folder are original AI-generated architectural and co
 - `architecture-patterns.png`: Taxonomy of three single-pass decision model architectures (block-bidirectional shared-prefix backbones, final-token logit readout with LoRA, and compact frozen-reader heads / edge LFMs).
 - `training-calibration.png`: Conceptual reliability calibration curve (proper scoring rules vs. RLHF overconfidence) paired with a confidence-gated hybrid System-1/System-2/human routing stack.
 - `hybrid-cascades-open-world.png`: Architectural synthesis of open-world hybrid cascades pairing shared-prefix visual gating (`Visual Jev`, `JEV-as-a-Judge`) and closed-loop System 1.5 execution (`JeVLM`) with stability and security caveats (`JevBreak`).
+- `video-ad-recognition-case-study.svg`: Original Latent Light SVG diagram (December 30, 2026) illustrating a single-VLM applied architecture for open-world video ad recognition combining a 1,001-way fast decision head, cached-KV generative fallback, and calibrated `Noul` self-verification.
 
 ## Original arXiv paper figures (bounded scholarly reference)
 

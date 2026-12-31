@@ -19,6 +19,7 @@ import type { BasePageProps } from "@cloudflare/nimbus-docs/types";
 type Props = BasePageProps;
 
 const {
+  title,
   description,
   noindex,
   markdownUrl,
@@ -122,7 +123,7 @@ const resolvedMarkdownUrl =
     </script>
 
     <NimbusHead
-      title={config.title}
+      title={title ?? config.title}
       description={description}
       noindex={noindex}
       markdownUrl={markdownUrl}

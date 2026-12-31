@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 820" width="1440" height="820" role="img" aria-labelledby="fig-title fig-desc">
+  <title id="fig-title">Applied Architecture: Single-VLM Open-World Video Ad Recognition</title>
+  <desc id="fig-desc">One frozen VLM encodes a video frame once into a shared visual KV cache. A fast System-1 1,001-way decision head scores 1,000 familiar brands plus Other/Abstain in a single pass with temperature scaling tau-1, returning immediately when confident. Otherwise the same VLM reuses the cached visual KV prefix to generate an open-world AD_NAME and runs a single-pass Noul yes/no verifier with temperature scaling tau-2 to return a calibrated confidence score.</desc>
+
+  <defs>
+    <filter id="card-shadow" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#1a222d" flood-opacity="0.05"/>
+    </filter>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#5b6775"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#1d8a72"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#7b52ab"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#3b78ad"/>
+    </marker>
+    <style>
+      .serif-title { font-family: Georgia, "Times New Roman", serif; font-size: 33px; font-weight: 700; fill: #14212e; letter-spacing: -0.3px; }
+      .subtitle { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 16.5px; fill: #57606a; }
+      .section-heading { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 15px; font-weight: 600; fill: #2c3846; }
+      .badge { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 10.5px; font-weight: 700; letter-spacing: 0.7px; }
+      .node-title { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 16.5px; font-weight: 700; }
+      .node-body { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; fill: #44505e; }
+      .node-italic { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12.5px; font-style: italic; fill: #26594d; }
+      .node-emph-teal { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12.5px; font-weight: 600; fill: #0f5c4c; }
+      .node-emph-purple { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12.5px; font-weight: 600; fill: #502d7a; }
+      .edge-label { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12.5px; font-weight: 600; }
+      .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11.5px; fill: #1f2937; }
+      .callout-text { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13.5px; fill: #6b3b13; }
+      .footer { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12.5px; fill: #6e7681; }
+    </style>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect width="1440" height="820" fill="#faf9f5"/>
+
+  <!-- Header -->
+  <text x="48" y="66" class="serif-title">Applied Architecture: Single-VLM Open-World Video Ad Recognition</text>
+  <text x="48" y="98" class="subtitle">Sharing one frozen VLM and visual KV cache across a 1,000-brand fast decision head, open-ended fallback, and calibrated verification</text>
+
+  <!-- Main Card -->
+  <rect x="48" y="126" width="1344" height="572" rx="16" fill="#ffffff" stroke="#e2e0d8" stroke-width="1.5" filter="url(#card-shadow)"/>
+
+  <!-- Card Header -->
+  <text x="76" y="162" class="section-heading">Single Loaded VLM Checkpoint · Shared Visual Prefix &amp; Calibrated Dual-Path Routing</text>
+
+  <!-- Dashed Single-VLM Container -->
+  <rect x="268" y="182" width="840" height="492" rx="16" fill="#fcfcfa" stroke="#b6c0ca" stroke-width="1.5" stroke-dasharray="6 5"/>
+  <rect x="288" y="170" width="234" height="24" rx="12" fill="#f1f4f7" stroke="#cfd7df" stroke-width="1"/>
+  <text x="405" y="186" text-anchor="middle" class="badge" fill="#3e4c59">SINGLE FROZEN VLM BACKBONE</text>
+
+  <!-- Input Node: Video Frame -->
+  <rect x="74" y="314" width="154" height="106" rx="12" fill="#f7f7f5" stroke="#c5ccd4" stroke-width="1.5"/>
+  <text x="151" y="355" text-anchor="middle" class="node-title" fill="#1a222d">Video Frame</text>
+  <text x="151" y="378" text-anchor="middle" class="node-body">Stream keyframe</text>
+  <text x="151" y="397" text-anchor="middle" class="node-body">(RGB image)</text>
+
+  <!-- Arrow: Video Frame -> Shared Prefill -->
+  <line x1="228" y1="367" x2="282" y2="367" stroke="#5b6775" stroke-width="2" marker-end="url(#arrow-slate)"/>
+
+  <!-- Node: Frozen VLM Vision Prefill -->
+  <rect x="288" y="294" width="206" height="146" rx="12" fill="#eef6fc" stroke="#4b83b8" stroke-width="1.8"/>
+  <rect x="333" y="308" width="116" height="20" rx="10" fill="#d9eaf9"/>
+  <text x="391" y="322" text-anchor="middle" class="badge" fill="#1e4d7b">SHARED PREFILL</text>
+  <text x="391" y="352" text-anchor="middle" class="node-title" fill="#18426b">VLM Vision Prefill</text>
+  <text x="391" y="376" text-anchor="middle" class="node-body">Encode frame once</text>
+  <text x="391" y="395" text-anchor="middle" class="node-body">into shared KV cache</text>
+  <text x="391" y="420" text-anchor="middle" class="edge-label" fill="#2c6395">1× visual forward pass</text>
+
+  <!-- Arrow: Shared Prefill -> Decision Head (Top Lane) -->
+  <path d="M 494 342 C 524 342, 524 284, 554 284" fill="none" stroke="#1d8a72" stroke-width="2" marker-end="url(#arrow-teal)"/>
+  <rect x="498" y="246" width="54" height="20" rx="6" fill="#fcfcfa"/>
+  <text x="524" y="261" text-anchor="middle" class="edge-label" fill="#1d8a72">state h</text>
+
+  <!-- Node: 1,001-Way Decision Head (System 1) -->
+  <rect x="560" y="210" width="254" height="150" rx="12" fill="#edf8f5" stroke="#1d8a72" stroke-width="1.8"/>
+  <rect x="615" y="224" width="144" height="20" rx="10" fill="#d2f0e8"/>
+  <text x="687" y="238" text-anchor="middle" class="badge" fill="#0f5c4c">FAST PATH · SYSTEM 1</text>
+  <text x="687" y="267" text-anchor="middle" class="node-title" fill="#0f5c4c">1,001-Way Decision Head</text>
+  <text x="687" y="290" text-anchor="middle" class="node-body">1,000 familiar brands + Other</text>
+  <text x="687" y="310" text-anchor="middle" class="node-body">Tiny linear / MLP head on h</text>
+  <text x="687" y="337" text-anchor="middle" class="node-emph-teal">Temp-scaled softmax (τ₁) · 1 pass</text>
+
+  <!-- Arrow: Decision Head -> Return Immediately -->
+  <line x1="814" y1="284" x2="1132" y2="284" stroke="#1d8a72" stroke-width="2.2" marker-end="url(#arrow-teal)"/>
+  <rect x="875" y="256" width="188" height="22" rx="6" fill="#fcfcfa"/>
+  <text x="969" y="272" text-anchor="middle" class="edge-label" fill="#0f5c4c">Known brand &amp; p ≥ θ</text>
+
+  <!-- Output Box 1: Fast Return -->
+  <rect x="1138" y="214" width="228" height="142" rx="12" fill="#edf8f5" stroke="#1d8a72" stroke-width="1.8"/>
+  <text x="1252" y="244" text-anchor="middle" class="node-title" fill="#0f5c4c">Return Immediately</text>
+  <rect x="1154" y="258" width="196" height="54" rx="7" fill="#ffffff" stroke="#b2dfd4" stroke-width="1.2"/>
+  <text x="1164" y="279" class="mono">{"ad_name": brand,</text>
+  <text x="1171" y="299" class="mono">"confidence": p}</text>
+  <text x="1252" y="336" text-anchor="middle" class="node-emph-teal">Zero decode tokens · ~ms</text>
+
+  <!-- Escalation Arrow: Decision Head -> Fallback -->
+  <line x1="687" y1="360" x2="687" y2="448" stroke="#7b52ab" stroke-width="2.2" marker-end="url(#arrow-purple)"/>
+  <rect x="593" y="392" width="188" height="24" rx="12" fill="#f5f0fc" stroke="#d4c2eb" stroke-width="1"/>
+  <text x="687" y="408" text-anchor="middle" class="edge-label" fill="#502d7a">Other / Abstain  or  p &lt; θ</text>
+
+  <!-- Node: Same VLM Generative Fallback (System 2) -->
+  <rect x="560" y="454" width="254" height="150" rx="12" fill="#f5f0fc" stroke="#7b52ab" stroke-width="1.8"/>
+  <rect x="617" y="468" width="140" height="20" rx="10" fill="#e5d9f5"/>
+  <text x="687" y="482" text-anchor="middle" class="badge" fill="#502d7a">FALLBACK · SYSTEM 2</text>
+  <text x="687" y="511" text-anchor="middle" class="node-title" fill="#502d7a">Same VLM Fallback</text>
+  <text x="687" y="534" text-anchor="middle" class="node-body">Autoregressive decode for</text>
+  <text x="687" y="553" text-anchor="middle" class="node-body">long-tail or unseen ads</text>
+  <text x="687" y="581" text-anchor="middle" class="node-emph-purple">Proposes open AD_NAME</text>
+
+  <!-- Arrow: Fallback -> Noul Verifier -->
+  <line x1="814" y1="529" x2="862" y2="529" stroke="#7b52ab" stroke-width="2" marker-end="url(#arrow-purple)"/>
+  <text x="838" y="515" text-anchor="middle" class="edge-label" fill="#502d7a" font-size="11">name</text>
+
+  <!-- Node: Single-Pass Noul Verifier (System 1) -->
+  <rect x="868" y="454" width="220" height="150" rx="12" fill="#edf8f5" stroke="#1d8a72" stroke-width="1.8"/>
+  <rect x="915" y="468" width="126" height="20" rx="10" fill="#d2f0e8"/>
+  <text x="978" y="482" text-anchor="middle" class="badge" fill="#0f5c4c">VERIFY · SYSTEM 1</text>
+  <text x="978" y="511" text-anchor="middle" class="node-title" fill="#0f5c4c">Single-Pass Noul</text>
+  <text x="978" y="535" text-anchor="middle" class="node-italic">“Frame advertises</text>
+  <text x="978" y="553" text-anchor="middle" class="node-italic">{AD_NAME}?”</text>
+  <text x="978" y="581" text-anchor="middle" class="node-emph-teal">Yes / No logits + τ₂</text>
+
+  <!-- Arrow: Noul Verifier -> Verified Return -->
+  <line x1="1088" y1="529" x2="1132" y2="529" stroke="#1d8a72" stroke-width="2.2" marker-end="url(#arrow-teal)"/>
+
+  <!-- Output Box 2: Verified Return -->
+  <rect x="1138" y="458" width="228" height="142" rx="12" fill="#f5f0fc" stroke="#7b52ab" stroke-width="1.8"/>
+  <text x="1252" y="488" text-anchor="middle" class="node-title" fill="#502d7a">Return Verified Output</text>
+  <rect x="1154" y="502" width="196" height="54" rx="7" fill="#ffffff" stroke="#d1bfe8" stroke-width="1.2"/>
+  <text x="1164" y="523" class="mono">{"ad_name": AD_NAME,</text>
+  <text x="1171" y="543" class="mono">"confidence": p}</text>
+  <text x="1252" y="580" text-anchor="middle" class="node-emph-purple">Calibrated open-world score</text>
+
+  <!-- Shared Visual KV Cache Reuse Bus (Dashed Blue) -->
+  <path d="M 391 440 L 391 644 L 978 644 L 978 610" fill="none" stroke="#3b78ad" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrow-blue)"/>
+  <line x1="687" y1="644" x2="687" y2="610" stroke="#3b78ad" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrow-blue)"/>
+  <rect x="442" y="631" width="332" height="24" rx="12" fill="#eef6fc" stroke="#bdd8ef" stroke-width="1"/>
+  <text x="608" y="647" text-anchor="middle" class="edge-label" fill="#1e4d7b">Reuses cached visual KV prefix (no re-encoding)</text>
+
+  <!-- Bottom Calibration Strip -->
+  <rect x="48" y="714" width="1344" height="52" rx="10" fill="#fdf6ef" stroke="#dfc2a2" stroke-width="1.4"/>
+  <circle cx="76" cy="740" r="10" fill="none" stroke="#b5651d" stroke-width="1.8"/>
+  <text x="76" y="745" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#b5651d">i</text>
+  <text x="98" y="745" class="callout-text"><tspan font-weight="700">Calibration discipline:</tspan> fit τ₁ (1,001-way fast head) and τ₂ (fallback Noul verifier) on separate held-out video slices so p = 0.85 means ~85% accuracy on either branch.</text>
+
+  <!-- Provenance Footer -->
+  <text x="52" y="796" class="footer">Latent Light applied architectural synthesis combining shared-prefix KV reuse (Visual Jev), single-VLM System 1.5 control (JeVLM), and compact decision heads (Laya / Inner Jev).</text>
+</svg>
